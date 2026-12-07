@@ -73,6 +73,11 @@ export function ResultPanel({ dex, attacker, defender, moveId, field }: Props) {
           <div className="result-sub mono">
             {result.min} – {result.max} / {result.defenderHp}　·　{effectivenessLabel(result.effectiveness)}
           </div>
+          {result.hits > 1 && result.perHit && (
+            <div className="result-sub mono">
+              {result.hits} 下 × 每下 {result.perHit.min} – {result.perHit.max}
+            </div>
+          )}
 
           <div className="bar">
             <i className="max" style={{ width: `${Math.min(100, result.maxPercent)}%` }} />
@@ -84,7 +89,9 @@ export function ResultPanel({ dex, attacker, defender, moveId, field }: Props) {
           <div className="rolls">
             {result.rolls.map((r, i) => <span key={i} className="mono">{r}</span>)}
           </div>
-          <div className="note">16 段隨機數（85% – 100%），每段機率相同。</div>
+          {result.min !== result.max && (
+            <div className="note">16 段隨機數（85% – 100%），每段機率相同。</div>
+          )}
 
           {result.defenderResidual !== 0 && (
             <div className="note">

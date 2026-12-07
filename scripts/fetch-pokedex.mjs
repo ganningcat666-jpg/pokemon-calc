@@ -184,6 +184,9 @@ async function main() {
         spa: base.spa, spd: base.spd, spe: base.spe,
       },
       abilities: abilitiesOf.get(row.id) ?? [],
+      // 上游的 weight 單位是公斤的十分之一（海克托公克）：60 = 6.0 kg。
+      // 打草結、重磅衝撞這類依體重算威力的招需要它。
+      weight: Number(row.weight) / 10,
     };
 
     if (!isDefault) {

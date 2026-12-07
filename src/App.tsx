@@ -9,7 +9,7 @@ import {
 import { applyOverrides } from './data/overrides';
 import { deleteSaved, emptyBuild, listSaved, saveBuild, type SavedBuild } from './data/saved';
 import type { RegulationData } from './data/types';
-import type { FieldState, SideBuild } from './engine/damage';
+import { planHits, type FieldState, type SideBuild } from './engine/damage';
 import type { SearchContext } from './search/fuzzy';
 import { FieldPanel } from './ui/FieldPanel';
 import { MonPanel } from './ui/MonPanel';
@@ -20,6 +20,12 @@ import { SpeedPanel } from './ui/SpeedPanel';
 
 type Tab = 'calc' | 'speed' | 'settings';
 
+/** 威力不是固定值、要看當下局勢才算得出來的招。 */
+const DYNAMIC_POWER = new Set([
+  'fixedDamageLevel', 'fixedDamageTargetHp',
+  'powerByTargetWeight', 'powerByWeightRatio', 'powerByAttackerHp',
+]);
+
 const DEFAULT_FIELD: FieldState = {
   format: 'double',
   weather: 'none',
@@ -28,6 +34,8 @@ const DEFAULT_FIELD: FieldState = {
   lightScreen: false,
   crit: false,
   targetCount: 1,
+  attackerWasHit: false,
+  multiHitCount: null,
 };
 
 function makeBuild(data: RegulationData, index: number): SideBuild {
@@ -164,6 +172,16 @@ export default function App() {
         })()
       : dex.data.moves;
 
+  // 連續攻擊的段數選單：要知道攻方的道具／特性（機靈骰子、連續攻擊）才算得出下限
+  const selectedMove = moveId ? dex.data.moves.find((m) => m.id === moveId) : undefined;
+  const attackerEffects = [
+    ...(attacker.itemId ? dex.items.get(attacker.itemId)?.effects ?? [] : []),
+    ...(attacker.abilityId ? dex.abilities.get(attacker.abilityId)?.effects ?? [] : []),
+  ];
+  const hitPlan = selectedMove
+    ? planHits(selectedMove, attackerEffects, field)
+    : { hits: 1 };
+
   const doSave = (role: '攻方' | '守方', build: SideBuild) => {
     const species = dex.species.get(build.speciesId);
     const name = prompt('配置名稱', `${species?.name.zhHant ?? ''} ${role}`);
@@ -229,13 +247,37 @@ export default function App() {
                 onChange={setMoveId}
                 ctx={ctx}
                 kind="move"
-                describe={(m) =>
-                  m.category === 'status'
-                    ? '變化'
-                    : `${dex.data.typeNames[m.type]}・威力 ${m.power ?? '不固定'}`
-                }
+                describe={(m) => {
+                  if (m.category === 'status') return '變化';
+                  // 威力由局勢決定的招，資料裡的 power 只是佔位值，不能直接秀出來
+                  const dynamic = m.effects?.some((e) => DYNAMIC_POWER.has(e.type));
+                  const shown = dynamic ? '視情況' : m.power ?? '不固定';
+                  return `${dex.data.typeNames[m.type]}・威力 ${shown}`;
+                }}
               />
             </div>
+            {hitPlan.range && (
+              <div className="row" style={{ marginTop: 6 }}>
+                <div className="chips">
+                  <span className="small muted" style={{ alignSelf: 'center' }}>連續攻擊段數</span>
+                  {Array.from(
+                    { length: hitPlan.range.max - hitPlan.range.min + 1 },
+                    (_, i) => hitPlan.range!.min + i
+                  ).map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      className="chip"
+                      data-on={hitPlan.hits === n}
+                      onClick={() => setField((f) => ({ ...f, multiHitCount: n }))}
+                    >
+                      {n} 下
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {canFilterMoves && (
               <div className="row" style={{ marginTop: 6 }}>
                 <div className="chips">

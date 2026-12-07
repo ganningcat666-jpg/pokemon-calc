@@ -30,6 +30,8 @@ export interface Species extends Named {
   types: TypeKey[];
   base: Record<StatKey, number>;
   abilities: string[];
+  /** 體重（公斤）。打草結、重磅衝撞這類依體重算威力的招需要。 */
+  weight?: number;
   /** 未登場於本作（過去世代、超級進化…）。仍可計算，只是不合法。 */
   svLegal?: boolean;
 }

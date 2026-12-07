@@ -70,4 +70,7 @@ export const abilities = [
   { id: 'bulletproof', name: { zhHant: '防彈', en: 'Bulletproof' }, effects: [{ type: 'ballMoveImmune', cosmetic: true }] },
   { id: 'oblivious', name: { zhHant: '遲鈍', en: 'Oblivious' }, effects: [{ type: 'statusImmune', cosmetic: true }] },
   { id: 'commander', name: { zhHant: '發號施令', en: 'Commander' }, effects: [{ type: 'commander', cosmetic: true }] },
+
+  // 連續攻擊：2～5 下的招必定打滿 5 下（和機靈骰子同一個原語，只是下限不同）
+  { id: 'skilllink', name: { zhHant: '連續攻擊', en: 'Skill Link' }, effects: [{ type: 'multiHitMinimum', value: 5 }] },
 ];

@@ -25,6 +25,7 @@ import { abilities } from './seed/abilities.mjs';
 import { typeChart, typeNames, natures, championsRemovedNatures, mechanicsByPlatform } from './seed/mechanics.mjs';
 import { zhuyinMap, keyboardToZhuyin } from './seed/zhuyin.mjs';
 import { manualAliases } from './seed/aliases-manual.mjs';
+import { moveEffects, extraItems } from './seed/move-effects.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = join(__dirname, '..', 'public', 'data');
@@ -64,6 +65,54 @@ const REGULATIONS = [
 ];
 
 /**
+ * 從 src/engine/effects.ts 把註冊過的原語名稱讀出來，驗證人工表沒有寫錯字。
+ *
+ * 寫錯的 type 在執行期只會變成一條黃色警示，很容易漏掉；寫錯的 condition
+ * 更安靜，會被當成「條件不成立」直接略過，算出來的數字看起來完全正常。
+ * 所以在產生資料的時候就擋下來。
+ */
+function readEngineVocabulary() {
+  const path = join(__dirname, '..', 'src', 'engine', 'effects.ts');
+  if (!existsSync(path)) return null;
+  const src = readFileSync(path, 'utf8');
+  // 用字串切片而不是正規表達式：要跨多行抓一整個 Set 字面值，
+  // 正規表達式反而更容易寫錯也更難看懂。
+  const pick = (name) => {
+    const at = src.indexOf(name + ' = new Set<string>([');
+    if (at < 0) return null;
+    const open = src.indexOf('[', at);
+    const close = src.indexOf(']);', open);
+    if (close < 0) return null;
+    const body = src.slice(open, close);
+    return new Set([...body.matchAll(/'([^']+)'/g)].map((x) => x[1]));
+  };
+  const effects = pick('IMPLEMENTED_EFFECTS');
+  const conditions = pick('POWER_CONDITIONS');
+  if (!effects || !conditions) return null;
+  return { effects, conditions };
+}
+
+function validateMoveEffects() {
+  const vocab = readEngineVocabulary();
+  if (!vocab) {
+    console.warn('[warn] 讀不到 src/engine/effects.ts 的原語清單，略過人工效果表的檢查');
+    return [];
+  }
+  const problems = [];
+  for (const [moveId, list] of Object.entries(moveEffects)) {
+    for (const e of list) {
+      if (!e.cosmetic && !vocab.effects.has(e.type)) {
+        problems.push(`${moveId}：效果原語 "${e.type}" 沒有在引擎註冊`);
+      }
+      if (e.type === 'powerMultiplierIf' && !vocab.conditions.has(e.condition)) {
+        problems.push(`${moveId}：條件 "${e.condition}" 不是合法的 POWER_CONDITIONS`);
+      }
+    }
+  }
+  return problems;
+}
+
+/**
  * 全圖鑑：上游的「事實」加上人工表的「判斷」。
  *
  *   上游（PokéAPI）給 → 種族值、屬性、特性名單、招式威力／命中／PP／優先度／打擊範圍、官方譯名
@@ -93,6 +142,7 @@ function buildFullDex() {
       types: p.types,
       base: p.base,
       abilities: p.abilities,
+      ...(p.weight ? { weight: p.weight } : {}),
       // 沒進 SV 的（過去世代、超級進化…）仍然留著讓人算，但標出來
       ...(p.svLegal === false ? { svLegal: false } : {}),
     };
@@ -106,13 +156,27 @@ function buildFullDex() {
 
   const outMoves = gen.moves.filter(keepMove).map((m) => {
     const seed = seedMoves.get(m.id);
-    const { hasExtraEffect, ...rest } = m;
+    const patch = moveEffects[m.id];
+    const effects = patch ?? seed?.effects ?? [];
+    const modelled = !!patch || !!seed;
+    // 固定傷害與依局勢算威力的招，上游的 power 是空的，但我們算得出來，
+    // 所以要把 unverified 拿掉，否則 UI 會擋著說「威力不固定」。
+    const computable = effects.some((e) =>
+      e.type === 'fixedDamageLevel' || e.type === 'fixedDamageTargetHp' ||
+      e.type === 'powerByTargetWeight' || e.type === 'powerByWeightRatio' ||
+      e.type === 'powerByAttackerHp'
+    );
+    // unverified 要從 rest 裡拆出來，否則 ...rest 會把上游標的那個帶回去，
+    // 下面的條件只能「加上」旗標，拿不掉。
+    const { hasExtraEffect, unverified, ...rest } = m;
     void hasExtraEffect;
     return {
       ...rest,
-      effects: seed?.effects ?? [],
-      ...(seed ? { effectsModelled: true } : {}),
-      ...(m.unverified || seed?.unverified ? { unverified: true } : {}),
+      // 威力由局勢決定的招，上游 power 是 null，給個 0 當佔位，引擎會覆寫掉
+      ...(computable && rest.power === null ? { power: 0 } : {}),
+      effects,
+      ...(modelled ? { effectsModelled: true } : {}),
+      ...((unverified || seed?.unverified) && !computable ? { unverified: true } : {}),
     };
   });
   // 人工表裡有、上游沒有的招（例如 Champions 新招）也要留著
@@ -202,8 +266,12 @@ function buildRegulation(reg, fullDex) {
     pokemon: useFull
       ? fullDex.pokemon.filter((p) => !reg.bans.includes(p.id))
       : byPlatform(pokedex, reg.platform).filter((p) => !reg.bans.includes(p.id)).map(strip),
-    moves: useFull ? fullDex.moves : byPlatform(moves, reg.platform).map(strip),
-    items: byPlatform(items, reg.platform).map(strip),
+    moves: useFull
+      ? fullDex.moves
+      : byPlatform(moves, reg.platform).map(strip).map((m) =>
+          moveEffects[m.id] ? { ...m, effects: moveEffects[m.id] } : m
+        ),
+    items: byPlatform([...items, ...extraItems], reg.platform).map(strip),
     abilities: useFull ? fullDex.abilities : abilities.map(strip),
   };
 
@@ -318,6 +386,13 @@ function todayVersion(previous) {
 
 function main() {
   mkdirSync(join(OUT_DIR, 'reg'), { recursive: true });
+
+  const effectProblems = validateMoveEffects();
+  if (effectProblems.length > 0) {
+    console.error('[效果表] 人工效果表寫錯了，拒絕產生資料：');
+    for (const p of effectProblems) console.error('  - ' + p);
+    process.exit(1);
+  }
 
   const fullDex = buildFullDex();
   if (!fullDex) console.warn('[warn] 沒有全圖鑑資料，本傳賽制會退回種子名單（請先執行 npm run data:pokedex）');

@@ -37,6 +37,9 @@ jobs:
       - name: 型別檢查
         run: npm run typecheck
 
+      - name: 單元測試（傷害引擎對拍）
+        run: npm test
+
       # 必須先編譯網頁，Capacitor 才有 dist/ 可以同步
       - name: 編譯網頁（Vite）
         run: npm run build

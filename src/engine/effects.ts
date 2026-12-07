@@ -33,9 +33,27 @@ export const IMPLEMENTED_EFFECTS = new Set<string>([
   'typeImmunity',            // { moveType }              屬性免疫（引火）
 
   // 招式機制類
-  'useDefenseAsAttack',      // 泰山壓頂
-  'targetPhysicalDefense',   // 精神衝擊
-  'powerBoostIfTargetItem',  // { multiplier }            拍落
+  'useDefenseAsAttack',      // 撲擊：用自身防禦當攻擊
+  'useTargetAttack',         // 欺詐：用目標的攻擊
+  'targetPhysicalDefense',   // 精神衝擊、神秘之劍：特殊招打物防
+  'alwaysCrit',              // 暗冥強擊、水流連打：必定要害
+  'powerBoostIfTargetItem',  // { multiplier }            拍落（舊寫法，由 powerMultiplierIf 取代）
+
+  // 條件威力：{ condition, value }，condition 見 POWER_CONDITIONS
+  'powerMultiplierIf',       // 硬撐、雜技、禍不單行、報復、雪崩、拍落
+
+  // 威力由局勢決定
+  'powerByTargetWeight',     // { steps }                 打草結、踢倒
+  'powerByWeightRatio',      // { steps }                 重磅衝撞、高溫重壓
+  'powerByAttackerHp',       // { max }                   噴水、噴火
+
+  // 不走傷害公式的固定傷害
+  'fixedDamageLevel',        // { multiplier? }           地球上投、黑夜魔影
+  'fixedDamageTargetHp',     // { fraction }              憤怒門牙、自然之怒
+
+  // 連續攻擊
+  'multiHit',                // { min,max } / { hits } / { powerPerHit }
+  'multiHitMinimum',         // { value }                 機靈骰子
   'critStage',               // { stages }                焦點鏡
   'recoil',                  // { fraction }              反作用力（以傷害計）
   'recoilOfMaxHp',           // { fraction }              依最大HP的反作用力（生命寶珠）
@@ -54,6 +72,18 @@ export const IMPLEMENTED_EFFECTS = new Set<string>([
   // 場地設定（UI 會據此自動帶入天氣/場地）
   'setsWeather',             // { weather }
   'setsTerrain',             // { terrain }
+]);
+
+/**
+ * powerMultiplierIf 的 condition 可用值。
+ * 寫資料時用錯字會被 UI 當成「條件不成立」靜靜略過，所以這裡列清楚。
+ */
+export const POWER_CONDITIONS = new Set<string>([
+  'attackerStatus',   // 攻方處於異常狀態（可用 statuses 指定哪幾種）—— 硬撐
+  'targetStatus',     // 守方處於異常狀態 —— 禍不單行
+  'attackerNoItem',   // 攻方沒有道具 —— 雜技
+  'targetHasItem',    // 守方有道具 —— 拍落
+  'attackerWasHit',   // 攻方本回合已被攻擊 —— 報復、雪崩
 ]);
 
 export interface EffectWarning {

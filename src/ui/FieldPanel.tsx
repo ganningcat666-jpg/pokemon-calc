@@ -73,6 +73,13 @@ export function FieldPanel({ dex, field, onChange }: Props) {
         <button type="button" className="chip" data-on={field.lightScreen} onClick={() => patch({ lightScreen: !field.lightScreen })}>
           光牆
         </button>
+        <button
+          type="button" className="chip" data-on={field.attackerWasHit}
+          onClick={() => patch({ attackerWasHit: !field.attackerWasHit })}
+          title="報復、雪崩在本回合已被攻擊時威力加倍"
+        >
+          攻方已被打過
+        </button>
         <button type="button" className="chip" data-on={field.crit} onClick={() => patch({ crit: !field.crit })}>
           擊中要害（×{mech.critMultiplier}）
         </button>
