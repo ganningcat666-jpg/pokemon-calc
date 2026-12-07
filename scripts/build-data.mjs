@@ -1,0 +1,295 @@
+#!/usr/bin/env node
+/**
+ * 資料管線：單一資料源 → 各 regulation 的「自包含快照」+ manifest。
+ *
+ * 這支腳本就是「每次平衡更新不用改程式」的執行者：
+ *   1. 從上游（這裡是 scripts/seed/，正式環境換成社群資料集或爬蟲）讀取資料
+ *   2. 依 regulation 過濾、產生自包含快照（舊 regulation 永遠不會被新資料汙染）
+ *   3. 和現行 public/data/ 內容做 diff
+ *   4. 變動量超過門檻就拒絕發布（diff 守門），避免上游壞掉直接傳染給使用者
+ *   5. 通過才 bump dataVersion、寫檔、產生 changelog
+ *
+ * 用法：
+ *   node scripts/build-data.mjs          # 產生並寫入
+ *   node scripts/build-data.mjs --check  # 只檢查不寫入（CI 用）
+ */
+
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { pokedex } from './seed/pokedex.mjs';
+import { moves } from './seed/moves.mjs';
+import { items } from './seed/items.mjs';
+import { abilities } from './seed/abilities.mjs';
+import { typeChart, typeNames, natures, championsRemovedNatures, mechanicsByPlatform } from './seed/mechanics.mjs';
+import { zhuyinMap, keyboardToZhuyin } from './seed/zhuyin.mjs';
+import { manualAliases } from './seed/aliases-manual.mjs';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const OUT_DIR = join(__dirname, '..', 'public', 'data');
+const CHECK_ONLY = process.argv.includes('--check');
+
+/** 資料結構版本。只有「結構」改變時才 +1，這時舊版 App 會停在最後一個相容版本。 */
+const SCHEMA_VERSION = 2;
+
+/** diff 守門門檻：任一類別變動超過這個比例就不自動發布。 */
+const DIFF_GUARD_RATIO = 0.25;
+
+/**
+ * Regulation 定義本身也是資料。要開新賽制只要在這裡加一筆。
+ * 真實專案應該從上游的 regulation 檔讀取，而不是寫在這裡。
+ */
+const REGULATIONS = [
+  {
+    id: 'champions-reg-m-b',
+    platform: 'champions',
+    name: 'Champions 賽制 M-B',
+    startsAt: '2026-06-17',
+    endsAt: '2026-09-02',
+    gimmicks: { mega: true, tera: false, dynamax: false, zmove: false },
+    bans: [],
+  },
+  {
+    id: 'sv-reg-i',
+    platform: 'sv',
+    name: '本傳 賽制 I',
+    startsAt: '2025-09-01',
+    endsAt: null,
+    gimmicks: { mega: false, tera: true, dynamax: false, zmove: false },
+    bans: [],
+  },
+];
+
+const byPlatform = (list, platform) =>
+  list.filter((e) => !e.platforms || e.platforms.includes(platform));
+
+/** 產生一個 regulation 的自包含快照。 */
+function buildRegulation(reg) {
+  const mech = mechanicsByPlatform[reg.platform];
+  if (!mech) throw new Error(`未知平台：${reg.platform}`);
+
+  const regNatures =
+    reg.platform === 'champions'
+      ? natures.filter((n) => !championsRemovedNatures.includes(n.id))
+      : natures;
+
+  const strip = (e) => {
+    const { platforms, ...rest } = e;
+    void platforms;
+    return rest;
+  };
+
+  return {
+    id: reg.id,
+    platform: reg.platform,
+    name: reg.name,
+    startsAt: reg.startsAt,
+    endsAt: reg.endsAt,
+    gimmicks: reg.gimmicks,
+    mechanics: mech,
+    natures: regNatures,
+    typeChart,
+    typeNames,
+    pokemon: byPlatform(pokedex, reg.platform).filter((p) => !reg.bans.includes(p.id)).map(strip),
+    moves: byPlatform(moves, reg.platform).map(strip),
+    items: byPlatform(items, reg.platform).map(strip),
+    abilities: abilities.map(strip),
+  };
+}
+
+/** 回傳每個類別的 id 集合，用來算 diff。 */
+/** 讀取抓取腳本產生的檔案；沒有就回傳 null（讓管線還是能跑）。 */
+function readGenerated(name) {
+  const path = join(__dirname, 'seed', name);
+  if (!existsSync(path)) {
+    console.warn(`[warn] 找不到 ${name}，請先執行對應的 fetch 腳本`);
+    return null;
+  }
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch (e) {
+    console.warn(`[warn] ${name} 解析失敗：${e.message}`);
+    return null;
+  }
+}
+
+/**
+ * 組出全圖鑑別名表：上游抓到的官方／舊譯名，加上人工知識庫的民間譯名。
+ * 人工表在這裡合併而不是在抓取階段，所以改民間譯名不必重新連網。
+ */
+function buildAliasTable() {
+  const generated = readGenerated('aliases.generated.json');
+  if (!generated) {
+    // 完全沒有上游資料時，至少把人工表輸出，搜尋仍可用
+    return {
+      generatedAt: null,
+      sources: { manual: true },
+      entries: Object.fromEntries(
+        Object.entries(manualAliases).map(([id, aliases]) => [id, { aliases }])
+      ),
+    };
+  }
+
+  const entries = {};
+  let manualApplied = 0;
+  for (const [id, entry] of Object.entries(generated.entries)) {
+    const set = new Set(entry.aliases);
+    const manual = manualAliases[id];
+    if (manual) {
+      manualApplied++;
+      for (const m of manual) if (m && m !== entry.primary) set.add(m);
+    }
+    entries[id] = {
+      dex: entry.dex,
+      primary: entry.primary,
+      aliases: [...set],
+      ...(entry.regions ? { regions: entry.regions } : {}),
+      ...(manual ? { manual } : {}),
+    };
+  }
+
+  // 人工表裡有、但上游沒有的鍵（例如地區形態的自訂鍵）也要留著
+  for (const [id, aliases] of Object.entries(manualAliases)) {
+    if (!entries[id]) entries[id] = { aliases, manual: aliases };
+  }
+
+  console.log(`[alias] ${Object.keys(entries).length} 筆，其中 ${manualApplied} 筆套用人工別名`);
+  return { generatedAt: generated.generatedAt, sources: generated.sources, entries };
+}
+
+function buildZhuyinTable() {
+  const grouped = readGenerated('zhuyin.generated.json') ?? {};
+  const chars = Object.values(grouped).reduce((n, s) => n + s.length, 0);
+  console.log(`[zhuyin] ${chars} 字（${Object.keys(grouped).length} 種注音）`);
+  return grouped;
+}
+
+function fingerprint(snapshot) {
+  return {
+    pokemon: snapshot.pokemon.map((e) => e.id),
+    moves: snapshot.moves.map((e) => e.id),
+    items: snapshot.items.map((e) => e.id),
+    abilities: snapshot.abilities.map((e) => e.id),
+  };
+}
+
+function diffCounts(oldIds = [], newIds = []) {
+  const oldSet = new Set(oldIds);
+  const newSet = new Set(newIds);
+  const added = newIds.filter((id) => !oldSet.has(id));
+  const removed = oldIds.filter((id) => !newSet.has(id));
+  return { added, removed, base: Math.max(oldIds.length, 1) };
+}
+
+function readExisting(path) {
+  if (!existsSync(path)) return null;
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function todayVersion(previous) {
+  const d = new Date();
+  const stamp = `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
+  if (previous && previous.startsWith(stamp)) {
+    const n = Number(previous.slice(stamp.length + 1)) || 1;
+    return `${stamp}-${n + 1}`;
+  }
+  return `${stamp}-1`;
+}
+
+function main() {
+  mkdirSync(join(OUT_DIR, 'reg'), { recursive: true });
+
+  const snapshots = REGULATIONS.map(buildRegulation);
+  const problems = [];
+  const changelog = [];
+
+  for (const snap of snapshots) {
+    const path = join(OUT_DIR, 'reg', `${snap.id}.json`);
+    const existing = readExisting(path);
+    if (!existing) {
+      changelog.push(`新增賽制 ${snap.id}（${snap.pokemon.length} 隻 / ${snap.moves.length} 招 / ${snap.items.length} 道具）`);
+      continue;
+    }
+    const oldFp = fingerprint(existing);
+    const newFp = fingerprint(snap);
+    for (const key of Object.keys(newFp)) {
+      const { added, removed, base } = diffCounts(oldFp[key], newFp[key]);
+      if (added.length === 0 && removed.length === 0) continue;
+      const ratio = (added.length + removed.length) / base;
+      const line = `${snap.id}/${key}：+${added.length} -${removed.length}`;
+      changelog.push(line);
+      if (ratio > DIFF_GUARD_RATIO) {
+        problems.push(
+          `${line}（變動 ${(ratio * 100).toFixed(0)}% 超過門檻 ${DIFF_GUARD_RATIO * 100}%）` +
+            `\n    新增：${added.join(', ') || '（無）'}` +
+            `\n    移除：${removed.join(', ') || '（無）'}`
+        );
+      }
+    }
+  }
+
+  if (problems.length > 0) {
+    console.error('[diff 守門] 變動量過大，拒絕自動發布：');
+    for (const p of problems) console.error('  - ' + p);
+    console.error('\n上游可能壞掉。確認無誤後再用 --force 或人工合併。');
+    if (!process.argv.includes('--force')) process.exit(1);
+  }
+
+  if (CHECK_ONLY) {
+    console.log('[check] 通過，無異常變動。');
+    if (changelog.length) console.log(changelog.map((l) => '  - ' + l).join('\n'));
+    return;
+  }
+
+  const manifestPath = join(OUT_DIR, 'manifest.json');
+  const prev = readExisting(manifestPath);
+  const dataVersion = todayVersion(prev?.dataVersion);
+
+  for (const snap of snapshots) {
+    writeFileSync(join(OUT_DIR, 'reg', `${snap.id}.json`), JSON.stringify(snap), 'utf8');
+  }
+
+  // shared.json 只留鍵盤對照與手寫的破音字修正（會蓋過自動產生的注音）
+  writeFileSync(
+    join(OUT_DIR, 'shared.json'),
+    JSON.stringify({ zhuyinOverrides: zhuyinMap, keyboardToZhuyin }),
+    'utf8'
+  );
+
+  const aliasTable = buildAliasTable();
+  writeFileSync(join(OUT_DIR, 'aliases.json'), JSON.stringify(aliasTable), 'utf8');
+  writeFileSync(join(OUT_DIR, 'zhuyin.json'), JSON.stringify(buildZhuyinTable()), 'utf8');
+
+  const manifest = {
+    schemaVersion: SCHEMA_VERSION,
+    dataVersion,
+    generatedAt: new Date().toISOString(),
+    defaultRegulation: REGULATIONS[0].id,
+    shared: 'shared.json',
+    aliases: 'aliases.json',
+    zhuyin: 'zhuyin.json',
+    changelog,
+    regulations: snapshots.map((s) => ({
+      id: s.id,
+      platform: s.platform,
+      name: s.name,
+      startsAt: s.startsAt,
+      endsAt: s.endsAt,
+      file: `reg/${s.id}.json`,
+    })),
+  };
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+
+  console.log(`[build-data] 已寫入 ${snapshots.length} 個賽制快照，dataVersion = ${dataVersion}`);
+  for (const s of snapshots) {
+    console.log(`  - ${s.id}: ${s.pokemon.length} 隻 / ${s.moves.length} 招 / ${s.items.length} 道具 / ${s.abilities.length} 特性`);
+  }
+  if (changelog.length) console.log('  變更：\n' + changelog.map((l) => '    - ' + l).join('\n'));
+}
+
+main();

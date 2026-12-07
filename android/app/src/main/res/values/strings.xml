@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">寶可夢傷害計算器</string>
+    <string name="title_activity_main">寶可夢傷害計算器</string>
+    <string name="package_name">com.pokecalc.app</string>
+    <string name="custom_url_scheme">com.pokecalc.app</string>
+</resources>

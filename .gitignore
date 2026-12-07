@@ -1,0 +1,18 @@
+node_modules/
+dist/
+*.local
+*.log
+.DS_Store
+
+# Android 產物（android/.gitignore 已涵蓋大部分，這裡再保險一層）
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Claude Code 本機設定
+.claude/settings.local.json

@@ -1,0 +1,5 @@
+# gradlew 必須是 LF，否則在 Linux CI 上會出現 "bad interpreter" 而編譯失敗
+gradlew text eol=lf
+*.sh text eol=lf
+gradlew.bat text eol=crlf
+*.bat text eol=crlf

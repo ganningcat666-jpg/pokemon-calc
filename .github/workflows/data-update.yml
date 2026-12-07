@@ -1,0 +1,62 @@
+name: 每日資料更新
+
+# 這支 workflow 是「平衡更新不用發版」的伺服器端：
+# 每天自動跑資料管線，有變動就 commit 進 public/data/，
+# 使用者的 App 下次開啟時自動抓到新版，不必重新安裝 APK。
+#
+# scripts/build-data.mjs 內建 diff 守門：變動量超過門檻會直接 exit 1，
+# 上游壞掉時這支 workflow 會失敗，而不是把壞資料推給所有使用者。
+
+on:
+  schedule:
+    - cron: '0 20 * * *' # 每天 UTC 20:00（台灣時間隔天 04:00）：重新產生快照
+    - cron: '0 21 * * 0' # 每週日：連譯名表一起重抓（舊譯名幾乎不會變，不必天天打維基）
+  workflow_dispatch:
+    inputs:
+      refresh_aliases:
+        description: 連全圖鑑譯名表一起重抓
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  refresh-data:
+    name: 重新產生資料快照
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - run: npm ci
+
+      # 全圖鑑譯名表（PokéAPI + 52Poké Wiki）與注音表。
+      # 對維基客氣一點：只在每週排程或手動勾選時才重抓。
+      - name: 重抓譯名表與注音表
+        if: github.event.schedule == '0 21 * * 0' || inputs.refresh_aliases
+        run: |
+          npm run data:aliases
+          npm run data:zhuyin
+
+      # 正式環境在這一步之前，應該先從上游資料集（例如 Showdown 衍生的
+      # 社群 repo）抓下最新資料並轉成 scripts/seed/ 的格式。
+      - name: 產生資料快照
+        run: npm run data:build
+
+      - name: 有變動就提交
+        run: |
+          if [ -z "$(git status --porcelain public/data scripts/seed)" ]; then
+            echo "資料沒有變動，不提交。"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/data scripts/seed
+          git commit -m "chore(data): 更新資料快照 $(date -u +%Y-%m-%d)"
+          git push

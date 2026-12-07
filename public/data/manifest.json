@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 2,
+  "dataVersion": "2026.12.07-2",
+  "generatedAt": "2026-12-07T15:35:46.188Z",
+  "defaultRegulation": "champions-reg-m-b",
+  "shared": "shared.json",
+  "aliases": "aliases.json",
+  "zhuyin": "zhuyin.json",
+  "changelog": [],
+  "regulations": [
+    {
+      "id": "champions-reg-m-b",
+      "platform": "champions",
+      "name": "Champions 賽制 M-B",
+      "startsAt": "2026-06-17",
+      "endsAt": "2026-09-02",
+      "file": "reg/champions-reg-m-b.json"
+    },
+    {
+      "id": "sv-reg-i",
+      "platform": "sv",
+      "name": "本傳 賽制 I",
+      "startsAt": "2025-09-01",
+      "endsAt": null,
+      "file": "reg/sv-reg-i.json"
+    }
+  ]
+}
