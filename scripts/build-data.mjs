@@ -54,6 +54,8 @@ const REGULATIONS = [
     id: 'sv-reg-i',
     platform: 'sv',
     name: '本傳 賽制 I',
+    // 這個賽制吃全圖鑑：寶可夢／招式／特性來自 PokéAPI，道具仍只用人工表
+    fullDex: true,
     startsAt: '2025-09-01',
     endsAt: null,
     gimmicks: { mega: false, tera: true, dynamax: false, zmove: false },
@@ -61,11 +63,113 @@ const REGULATIONS = [
   },
 ];
 
+/**
+ * 全圖鑑：上游的「事實」加上人工表的「判斷」。
+ *
+ *   上游（PokéAPI）給 → 種族值、屬性、特性名單、招式威力／命中／PP／優先度／打擊範圍、官方譯名
+ *   人工表給           → effects（效果原語），以及圈內外號
+ *
+ * 兩邊都有的，數值以上游為準、effects 以人工表為準。
+ * 沒有人工 effects 的招式／特性不會被丟掉，而是照常輸出但不標 effectsModelled，
+ * 由 UI 說明「附加效果未建模，威力與命中為官方數值」。
+ *
+ * 道具不在這裡：道具的價值幾乎全在 effects，自動產生一堆沒效果的道具
+ * 會讓使用者選了卻沒作用，比沒有更糟，所以道具永遠只用人工表。
+ */
+function buildFullDex() {
+  const gen = readGenerated('pokedex.generated.json');
+  if (!gen) return null;
+
+  const seedPokemon = new Map(pokedex.map((p) => [p.id, p]));
+  const seedMoves = new Map(moves.map((m) => [m.id, m]));
+  const seedAbilities = new Map(abilities.map((a) => [a.id, a]));
+
+  const outPokemon = gen.pokemon.map((p) => {
+    const seed = seedPokemon.get(p.id);
+    return {
+      id: p.id,
+      name: p.name,
+      ...(seed?.aliases?.length ? { aliases: seed.aliases } : {}),
+      types: p.types,
+      base: p.base,
+      abilities: p.abilities,
+      // 沒進 SV 的（過去世代、超級進化…）仍然留著讓人算，但標出來
+      ...(p.svLegal === false ? { svLegal: false } : {}),
+    };
+  });
+
+  // Z 招式、極巨招式之類沒有任何寶可夢「學得會」的條目留著只會讓選單變難用。
+  // 判斷方式是資料驅動的：沒出現在任何一份學習表裡就不收，人工表寫過的一律保留。
+  const learnable = new Set();
+  for (const list of Object.values(gen.learnsets ?? {})) for (const id of list) learnable.add(id);
+  const keepMove = (m) => learnable.size === 0 || learnable.has(m.id) || seedMoves.has(m.id);
+
+  const outMoves = gen.moves.filter(keepMove).map((m) => {
+    const seed = seedMoves.get(m.id);
+    const { hasExtraEffect, ...rest } = m;
+    void hasExtraEffect;
+    return {
+      ...rest,
+      effects: seed?.effects ?? [],
+      ...(seed ? { effectsModelled: true } : {}),
+      ...(m.unverified || seed?.unverified ? { unverified: true } : {}),
+    };
+  });
+  // 人工表裡有、上游沒有的招（例如 Champions 新招）也要留著
+  const genMoveIds = new Set(gen.moves.map((m) => m.id));
+  for (const m of byPlatform(moves, 'sv')) {
+    if (!genMoveIds.has(m.id)) {
+      const { platforms, ...rest } = m;
+      void platforms;
+      outMoves.push({ ...rest, effectsModelled: true });
+    }
+  }
+
+  const outAbilities = gen.abilities.map((a) => {
+    const seed = seedAbilities.get(a.id);
+    return {
+      id: a.id,
+      name: a.name,
+      effects: seed?.effects ?? [],
+      ...(seed ? { effectsModelled: true } : {}),
+    };
+  });
+  const genAbilityIds = new Set(gen.abilities.map((a) => a.id));
+  for (const a of abilities) {
+    if (!genAbilityIds.has(a.id)) outAbilities.push({ ...a, effectsModelled: true });
+  }
+
+  // 學習表存成「招式陣列的索引」而不是字串 id：
+  // 七萬多組合，存字串是存索引的三倍大。
+  const moveIndex = new Map(outMoves.map((m, i) => [m.id, i]));
+  const learnsets = {};
+  for (const [speciesId, list] of Object.entries(gen.learnsets ?? {})) {
+    const idx = [];
+    for (const id of list) {
+      const i = moveIndex.get(id);
+      if (i !== undefined) idx.push(i);
+    }
+    if (idx.length) learnsets[speciesId] = idx;
+  }
+
+  const dropped = gen.moves.length - gen.moves.filter(keepMove).length;
+  if (dropped) console.log(`[fulldex] 略過 ${dropped} 招沒有任何寶可夢學得會的條目（Z 招式／極巨招式等）`);
+
+  const modelledMoves = outMoves.filter((m) => m.effectsModelled).length;
+  const combos = Object.values(learnsets).reduce((n, l) => n + l.length, 0);
+  console.log(
+    `[fulldex] ${outPokemon.length} 隻 / ${outMoves.length} 招（${modelledMoves} 招有人工效果）` +
+    ` / ${outAbilities.length} 特性 / 學習表 ${Object.keys(learnsets).length} 筆 ${combos} 組合`
+  );
+
+  return { pokemon: outPokemon, moves: outMoves, abilities: outAbilities, learnsets };
+}
+
 const byPlatform = (list, platform) =>
   list.filter((e) => !e.platforms || e.platforms.includes(platform));
 
 /** 產生一個 regulation 的自包含快照。 */
-function buildRegulation(reg) {
+function buildRegulation(reg, fullDex) {
   const mech = mechanicsByPlatform[reg.platform];
   if (!mech) throw new Error(`未知平台：${reg.platform}`);
 
@@ -80,7 +184,11 @@ function buildRegulation(reg) {
     return rest;
   };
 
-  return {
+  // 吃全圖鑑的賽制用上游資料；其餘（Champions）維持人工名單，
+  // 因為 Champions 的 roster 與招式池是賽制限定的，上游拿不到。
+  const useFull = reg.fullDex && fullDex;
+
+  const snap = {
     id: reg.id,
     platform: reg.platform,
     name: reg.name,
@@ -91,11 +199,18 @@ function buildRegulation(reg) {
     natures: regNatures,
     typeChart,
     typeNames,
-    pokemon: byPlatform(pokedex, reg.platform).filter((p) => !reg.bans.includes(p.id)).map(strip),
-    moves: byPlatform(moves, reg.platform).map(strip),
+    pokemon: useFull
+      ? fullDex.pokemon.filter((p) => !reg.bans.includes(p.id))
+      : byPlatform(pokedex, reg.platform).filter((p) => !reg.bans.includes(p.id)).map(strip),
+    moves: useFull ? fullDex.moves : byPlatform(moves, reg.platform).map(strip),
     items: byPlatform(items, reg.platform).map(strip),
-    abilities: abilities.map(strip),
+    abilities: useFull ? fullDex.abilities : abilities.map(strip),
   };
+
+  // 學習表只有全圖鑑賽制有。人工名單的招式池太小，全部可選反而比較好用。
+  if (useFull) snap.learnsets = fullDex.learnsets;
+
+  return snap;
 }
 
 /** 回傳每個類別的 id 集合，用來算 diff。 */
@@ -204,7 +319,9 @@ function todayVersion(previous) {
 function main() {
   mkdirSync(join(OUT_DIR, 'reg'), { recursive: true });
 
-  const snapshots = REGULATIONS.map(buildRegulation);
+  const fullDex = buildFullDex();
+  if (!fullDex) console.warn('[warn] 沒有全圖鑑資料，本傳賽制會退回種子名單（請先執行 npm run data:pokedex）');
+  const snapshots = REGULATIONS.map((reg) => buildRegulation(reg, fullDex));
   const problems = [];
   const changelog = [];
 
@@ -287,7 +404,8 @@ function main() {
 
   console.log(`[build-data] 已寫入 ${snapshots.length} 個賽制快照，dataVersion = ${dataVersion}`);
   for (const s of snapshots) {
-    console.log(`  - ${s.id}: ${s.pokemon.length} 隻 / ${s.moves.length} 招 / ${s.items.length} 道具 / ${s.abilities.length} 特性`);
+    const ls = s.learnsets ? `／學習表 ${Object.keys(s.learnsets).length} 筆` : '';
+    console.log(`  - ${s.id}: ${s.pokemon.length} 隻 / ${s.moves.length} 招 / ${s.items.length} 道具 / ${s.abilities.length} 特性${ls}`);
   }
   if (changelog.length) console.log('  變更：\n' + changelog.map((l) => '    - ' + l).join('\n'));
 }

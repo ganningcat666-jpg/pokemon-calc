@@ -30,6 +30,8 @@ export interface Species extends Named {
   types: TypeKey[];
   base: Record<StatKey, number>;
   abilities: string[];
+  /** 未登場於本作（過去世代、超級進化…）。仍可計算，只是不合法。 */
+  svLegal?: boolean;
 }
 
 export interface Move extends Named {
@@ -41,8 +43,10 @@ export interface Move extends Named {
   priority: number;
   target: string;
   effects: Effect[];
-  /** 官方數值尚未確認：不要算出假數字。 */
+  /** 官方數值尚未確認，或威力本來就不固定：不要算出假數字。 */
   unverified?: boolean;
+  /** 附加效果已用效果原語建模。沒有這個旗標代表威力／命中正確，但附加效果未建模。 */
+  effectsModelled?: boolean;
 }
 
 export interface Item extends Named {
@@ -51,6 +55,8 @@ export interface Item extends Named {
 
 export interface Ability extends Named {
   effects: Effect[];
+  /** 同 Move.effectsModelled。 */
+  effectsModelled?: boolean;
 }
 
 export interface Nature {
@@ -106,6 +112,12 @@ export interface RegulationData {
   moves: Move[];
   items: Item[];
   abilities: Ability[];
+  /**
+   * 招式學習表：寶可夢 id → moves 陣列的索引。
+   * 存索引而不是字串 id，七萬多組合可以省下三分之二體積。
+   * 只有吃全圖鑑的賽制有；沒有這個欄位代表招式池小到全部可選即可。
+   */
+  learnsets?: Record<string, number[]>;
 }
 
 export interface ManifestEntry {

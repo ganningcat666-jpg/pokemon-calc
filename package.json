@@ -12,8 +12,9 @@
     "data:check": "node scripts/build-data.mjs --check",
     "data:aliases": "node scripts/fetch-aliases.mjs",
     "data:zhuyin": "node scripts/fetch-zhuyin.mjs",
-    "data:refresh": "npm run data:aliases && npm run data:zhuyin && npm run data:build",
-    "cap:sync": "npm run build && npx cap sync android"
+    "data:refresh": "npm run data:aliases && npm run data:zhuyin && npm run data:pokedex && npm run data:build",
+    "cap:sync": "npm run build && npx cap sync android",
+    "data:pokedex": "node scripts/fetch-pokedex.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^6.2.0",

@@ -44,6 +44,10 @@ jobs:
           npm run data:aliases
           npm run data:zhuyin
 
+      # 全圖鑑（種族值／招式／特性／學習表）只抓 GitHub 上的 CSV，很快，每天跑也不過分
+      - name: 重抓全圖鑑
+        run: npm run data:pokedex
+
       # 正式環境在這一步之前，應該先從上游資料集（例如 Showdown 衍生的
       # 社群 repo）抓下最新資料並轉成 scripts/seed/ 的格式。
       - name: 產生資料快照

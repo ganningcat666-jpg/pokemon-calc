@@ -191,10 +191,13 @@ export function calculate({ dex, attacker, defender, moveId, field }: CalcInput)
   const residual = computeResidual(atkSide.effects, defSide.effects, defenderHp, field);
 
   if (move.unverified || move.power === null) {
-    const r = emptyResult(
-      move.unverified ? '此招式的官方數值尚未確認，無法計算傷害。' : '此招式沒有傷害。',
-      warnings
-    );
+    // 兩種不同的「算不出來」：威力本來就浮動（地球上投、重磅衝撞、電球…），
+    // 以及資料還沒確認。兩者都不該掰一個數字出來，但要講清楚是哪一種。
+    const reason =
+      move.power === null
+        ? '這招的威力不固定（取決於體重、剩餘ＨＰ、持有道具等），無法只憑配置算出傷害。'
+        : '此招式的官方數值尚未確認，無法計算傷害。';
+    const r = emptyResult(move.unverified || move.power === null ? reason : '此招式沒有傷害。', warnings);
     r.defenderHp = defenderHp;
     return r;
   }
@@ -202,6 +205,12 @@ export function calculate({ dex, attacker, defender, moveId, field }: CalcInput)
     const r = emptyResult('變化招，無直接傷害。', warnings);
     r.defenderHp = defenderHp;
     return r;
+  }
+
+  // 威力／命中是官方數值，但附加效果（拍落的加成、硬撐的加倍…）沒有用效果原語描述。
+  // 不擋計算，只說清楚這個數字涵蓋到哪裡。
+  if (!move.effectsModelled) {
+    notes.push('此招附加效果未建模：威力與命中為官方數值，條件加成（如拍落、硬撐、雜技）未計入。');
   }
 
   // --- 屬性相剋 ---

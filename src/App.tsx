@@ -53,6 +53,8 @@ export default function App() {
   const [moveId, setMoveId] = useState<string | null>(null);
   const [field, setField] = useState<FieldState>(DEFAULT_FIELD);
   const [saved, setSaved] = useState<SavedBuild[]>([]);
+  /** 招式選單是否不分學習表、全部列出 */
+  const [showAllMoves, setShowAllMoves] = useState(false);
 
   // --- 初次載入 ---
   useEffect(() => {
@@ -145,7 +147,22 @@ export default function App() {
   }
 
   const mech = dex.data.mechanics;
-  const selectableMoves = dex.data.moves;
+  // 招式選單預設只列攻方學得會的。資料有學習表時才過濾，
+  // 沒有的賽制（Champions 的人工名單）招式池本來就小，全部可選即可。
+  const learnset = dex.data.learnsets?.[attacker.speciesId];
+  const canFilterMoves = !!learnset && learnset.length > 0;
+  const selectableMoves =
+    canFilterMoves && !showAllMoves
+      ? (() => {
+          const list = learnset.map((i) => dex.data.moves[i]).filter(Boolean);
+          // 目前選中的招式就算不在學習表裡也要留著，否則選單會顯示空白
+          if (moveId && !list.some((m) => m.id === moveId)) {
+            const current = dex.data.moves.find((m) => m.id === moveId);
+            if (current) list.unshift(current);
+          }
+          return list;
+        })()
+      : dex.data.moves;
 
   const doSave = (role: '攻方' | '守方', build: SideBuild) => {
     const species = dex.species.get(build.speciesId);
@@ -215,10 +232,32 @@ export default function App() {
                 describe={(m) =>
                   m.category === 'status'
                     ? '變化'
-                    : `${dex.data.typeNames[m.type]}・威力 ${m.power ?? '?'}`
+                    : `${dex.data.typeNames[m.type]}・威力 ${m.power ?? '不固定'}`
                 }
               />
             </div>
+            {canFilterMoves && (
+              <div className="row" style={{ marginTop: 6 }}>
+                <div className="chips">
+                  <button
+                    type="button"
+                    className="chip"
+                    data-on={!showAllMoves}
+                    onClick={() => setShowAllMoves(false)}
+                  >
+                    只列學得會的 {learnset.length}
+                  </button>
+                  <button
+                    type="button"
+                    className="chip"
+                    data-on={showAllMoves}
+                    onClick={() => setShowAllMoves(true)}
+                  >
+                    全部 {dex.data.moves.length}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <MonPanel

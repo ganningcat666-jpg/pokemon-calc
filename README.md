@@ -88,6 +88,8 @@ Champions  HP   = 種族 + SP + 75
 ## 功能
 
 - **模糊搜尋**：繁中、簡中、注音（符號或注音鍵盤鍵位）、英文、日文、韓文、**各地區舊譯名**、民間譯名、**使用者自訂別名**都能命中
+- **全圖鑑**：本傳賽制有 1265 筆寶可夢（含靈獸形態、連擊流、超級進化等有獨立數值的型態）、830 招、315 特性，種族值與招式數值來自 PokéAPI
+- **招式學習表**：78,543 組合。選完寶可夢，招式選單預設只列牠學得會的，一鍵可切回全部
 - **全圖鑑別名表**：1025 種的官方名與台灣／香港／中國大陸舊譯名（比卡超、車厘龜、奇異種子、超夢夢、乘龍、3D龍…），搜尋結果會標示命中的是哪個名字、來自哪個地區
 - **自訂別名**：在寶可夢卡片上按「＋ 自訂別名」取專屬外號，存在本機，之後打那個詞（或它的注音）就搜得到；「資料」分頁可集中管理與刪除
 - **傷害計算**：16 段隨機數、屬性相剋、本系／太晶本系、天氣、場地、牆、能力階級、擴散 ×0.75、燒傷、急所
@@ -111,6 +113,7 @@ Champions  HP   = 種族 + SP + 75
 | 來源 | 提供 | 怎麼拿 |
 |---|---|---|
 | [PokéAPI](https://github.com/PokeAPI/pokeapi) 開源 CSV | 1025 種的官方繁中／簡中／日文／韓文／英文名 | `pokemon_species_names.csv` |
+| 同上 | 種族值、屬性、特性名單、招式數值、學習表 | `scripts/fetch-pokedex.mjs` |
 | [神奇寶貝百科 52Poké Wiki](https://wiki.52poke.com/) | 台灣／香港／中國大陸譯名，**含舊譯** | MediaWiki API 讀每頁的 `{{名字/entry}}` 結構化區塊 |
 | `scripts/seed/aliases-manual.mjs` | 民間譯名、對戰圈黑話（看門狗、電摩托、香菇） | 專案內的人工知識庫 |
 | [pinyin-data](https://github.com/mozillazg/pinyin-data) | 20,921 個漢字的讀音 | 拼音用標準規則換算成注音 |
@@ -147,7 +150,8 @@ npm run dev
 | `npm run data:check` | 只檢查不寫入（CI 用，含 diff 守門） |
 | `npm run data:aliases` | 重抓全圖鑑譯名表（PokéAPI + 52Poké Wiki，約 2 分鐘） |
 | `npm run data:zhuyin` | 重抓並產生兩萬字注音表 |
-| `npm run data:refresh` | 以上三個一次做完 |
+| `npm run data:pokedex` | 重抓全圖鑑種族值／招式／特性／學習表（PokéAPI，約 20 秒） |
+| `npm run data:refresh` | 以上四個一次做完 |
 | `npm run cap:sync` | 編譯網頁並同步到 Android 專案 |
 
 ### 本機編譯 APK
@@ -177,17 +181,44 @@ cd android; ./gradlew assembleDebug
 
 ## 資料來源與正確性
 
-**`scripts/seed/` 裡的資料是示範用的種子資料。**
+這個專案把資料分成兩類，分法很硬：
 
-寶可夢種族值、招式數值取自公開社群整理，Champions 的 SP 制、能力傾向數量、
-麻痺機率、守住 PP、道具可用性等細節，**來源是第三方攻略站與社群整理，不是官方文件**，
-而且最新的來源也已經是 2026 年年中。寫進正式計算前請用遊戲內實際數值對拍驗證。
+> **事實可以自動抓，判斷必須人寫。**
 
-**例外是譯名**：`npm run data:aliases` 抓的是 PokéAPI 與 52Poké Wiki 的真實資料，
-不是種子資料。接上這份資料後也順手抓出種子資料裡 6 個打錯的中文名
-（振翼髮、敗露球菇、愛管侍、謎擬Ｑ、米立龍、鐵頭殼）—— 用官方名對拍是值得先做的一步。
+| | 誰產生 | 內容 | 可信度 |
+|---|---|---|---|
+| **事實** | `scripts/fetch-*.mjs` 從 PokéAPI 抓 | 種族值、屬性、特性名單、招式威力／命中／PP／優先度／打擊範圍、學習表、官方譯名 | 上游真實資料 |
+| **判斷** | `scripts/seed/*.mjs` 人工維護 | 效果原語（`effects`）、道具、Champions 的 SP 制與 roster | 人工整理，需要對拍 |
 
-正式使用時，把 `scripts/build-data.mjs` 接到上游資料集，例如：
+### 本傳（朱／紫）
+
+寶可夢、招式、特性、學習表都是 PokéAPI 的真實資料，不是示範資料。
+`npm run data:pokedex` 會重抓，diff 守門照常把關。
+
+**但效果（`effects`）只有 38 招、35 個特性是人工寫過的。** 其餘的招式照常算傷害
+——威力與命中是官方數值，屬性相剋、本系、天氣、能力階級全都正確——
+只是條件加成（拍落對有道具的目標 ×1.5、硬撐在異常狀態下加倍、雜技沒道具時加倍…）**沒有計入**，
+UI 會在結果下方標明這件事。要補就是在 `scripts/seed/moves.mjs` 加 `effects`，
+用得到的原語已經有的話不必改程式。
+
+威力本來就不固定的招（地球上投、重磅衝撞、電球、受身…共 76 招）不會算出假數字，
+直接顯示「威力不固定」。
+
+**道具刻意不自動產生**：道具的價值幾乎全在 `effects` 上，
+自動抓一堆沒有效果的道具只會讓使用者選了卻沒作用，比沒有更糟。
+所以道具永遠只有人工表的那 25 個。
+
+沒進 SV 的 429 筆（過去世代、超級進化）仍然留著可以算，資料裡標 `svLegal: false`。
+
+### Champions
+
+**完全是示範資料。** SP 制、能力傾向數量、麻痺機率、守住 PP、roster、可用道具，
+來源是第三方攻略站與社群整理，不是官方文件，而且最新的來源也已經是 2026 年年中。
+PokéAPI 沒有這些東西，所以補不了——寫進正式計算前請用遊戲內實際數值對拍驗證。
+
+### 接上真正的上游
+
+Champions 那半要接的是社群資料集，例如：
 
 - [vbbjandrade/pokemon-champions-data](https://github.com/vbbjandrade/pokemon-champions-data) — 按 regulation 分的 roster / learnsets / moves / items
 - [asayayaya/champions-calc](https://github.com/asayayaya/champions-calc) — 從 Showdown team validator 產出的合法性 `dex.json`，每日更新

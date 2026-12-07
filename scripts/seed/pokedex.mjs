@@ -36,7 +36,7 @@ export const pokedex = [
     types: ['fire', 'dark'], base: { hp: 95, atk: 115, def: 90, spa: 80, spd: 90, spe: 60 },
     abilities: ['intimidate', 'blaze'], platforms: ['sv', 'champions'] },
 
-  { id: 'indeedeef', name: { zhHant: '愛管侍（雌）', en: 'Indeedee-F' }, aliases: ['貓奶媽', '愛管侍'],
+  { id: 'indeedeefemale', name: { zhHant: '愛管侍（雌）', en: 'Indeedee-F' }, aliases: ['貓奶媽', '愛管侍'],
     types: ['psychic', 'normal'], base: { hp: 70, atk: 55, def: 65, spa: 95, spd: 105, spe: 85 },
     abilities: ['psychicsurge'], platforms: ['sv', 'champions'] },
 
@@ -68,7 +68,7 @@ export const pokedex = [
     types: ['fighting', 'steel'], base: { hp: 92, atk: 130, def: 145, spa: 80, spd: 145, spe: 128 },
     abilities: ['dauntlessshield'], platforms: ['sv', 'champions'] },
 
-  { id: 'necrozmaduskmane', name: { zhHant: '日食奈克洛茲瑪', en: 'Necrozma-Dusk-Mane' }, aliases: ['日食', 'dm'],
+  { id: 'necrozmadusk', name: { zhHant: '日食奈克洛茲瑪', en: 'Necrozma-Dusk-Mane' }, aliases: ['日食', 'dm'],
     types: ['psychic', 'steel'], base: { hp: 97, atk: 157, def: 127, spa: 113, spd: 109, spe: 77 },
     abilities: ['prismarmor'], platforms: ['sv'] },
 
