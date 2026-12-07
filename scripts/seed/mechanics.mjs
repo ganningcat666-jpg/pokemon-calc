@@ -98,7 +98,17 @@ export const mechanicsByPlatform = {
     ivs: { enabled: true, min: 0, max: 31, default: 31 },
     natureLabel: '性格',
     natureMultiplier: { up: 1.1, down: 0.9 },
-    tera: { enabled: true, stabWithOriginalType: 2.0, stabNewType: 1.5 },
+    tera: {
+      enabled: true,
+      stabWithOriginalType: 2.0,
+      stabNewType: 1.5,
+      // 適應力：太晶屬性和原本屬性重疊時拉到 2.25
+      adaptabilityStabWithOriginalType: 2.25,
+      // 星晶：防禦屬性不變；攻擊面原本就有的屬性照 2 倍，其餘一律 ×1.2
+      stellarOriginalType: 2.0,
+      stellarAdaptabilityOriginalType: 2.25,
+      stellarOtherTypes: 1.2,
+    },
     status: {
       paralysis: { speedMultiplier: 0.5, fullParalysisChance: 0.25 },
       sleep: { maxTurns: 3 },
@@ -116,7 +126,17 @@ export const mechanicsByPlatform = {
     natureMultiplier: { up: 1.1, down: 0.9 },
     // 太晶尚未實裝（2026 下半年只有 Mega 可用），因此在 Champions 平台隱藏整個太晶 UI。
     // 之後官方開放時，把這裡改成 true 即可，不必改程式。
-    tera: { enabled: false, stabWithOriginalType: 2.0, stabNewType: 1.5 },
+    tera: {
+      enabled: false,
+      stabWithOriginalType: 2.0,
+      stabNewType: 1.5,
+      // 適應力：太晶屬性和原本屬性重疊時拉到 2.25
+      adaptabilityStabWithOriginalType: 2.25,
+      // 星晶：防禦屬性不變；攻擊面原本就有的屬性照 2 倍，其餘一律 ×1.2
+      stellarOriginalType: 2.0,
+      stellarAdaptabilityOriginalType: 2.25,
+      stellarOtherTypes: 1.2,
+    },
     status: {
       paralysis: { speedMultiplier: 0.5, fullParalysisChance: 0.125 },
       sleep: { maxTurns: 3 },

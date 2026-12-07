@@ -345,3 +345,488 @@ describe('4. 連續攻擊招', () => {
     expect(r.max).toBe(r.perHit!.max * 3);
   });
 });
+
+
+// ===========================================================================
+// 特性、道具與太晶化
+//
+// 期望值一樣是手算的。共用的算式：
+//   基礎傷害 = floor(floor(floor(22 × 威力 × 攻擊) / 防禦) / 50) + 2
+//   單下傷害 = chain(floor(基礎 × 隨機數 / 100) × 本系) × 相剋 × 最終倍率
+//   能力實數 = floor((2 × 種族值 + 個體值) × 50 / 100) + 5     （等級 50、努力值 0）
+// 下面每一條都把代進去的數字寫出來，方便日後對帳。
+// ===========================================================================
+
+describe('特性：能力倍率', () => {
+  // 瑪力露麗 攻擊種族 50 → floor((100+31)×0.5)+5 = 70；大力士 ×2 = 140
+  it('大力士把攻擊實數值變成兩倍', () => {
+    const plain = calc(mon('azumarill'), mon('snorlax'), 'closecombat');
+    const huge = calc(mon('azumarill', { abilityId: 'hugepower' }), mon('snorlax'), 'closecombat');
+    expect(plain.attackStat).toBe(70);
+    expect(huge.attackStat).toBe(140);
+  });
+
+  it('瑜伽之力和大力士是同一個效果', () => {
+    const a = calc(mon('azumarill', { abilityId: 'hugepower' }), mon('snorlax'), 'closecombat');
+    const b = calc(mon('azumarill', { abilityId: 'purepower' }), mon('snorlax'), 'closecombat');
+    expect(b.attackStat).toBe(a.attackStat);
+  });
+
+  // 坐騎山羊 防禦種族 62 → floor((124+31)×0.5)+5 = 82；毛皮大衣 ×2 = 164
+  it('毛皮大衣把物理防禦變成兩倍', () => {
+    expect(calc(mon('snorlax'), mon('gogoat'), 'closecombat').defenseStat).toBe(82);
+    expect(
+      calc(mon('snorlax'), mon('gogoat', { abilityId: 'furcoat' }), 'closecombat').defenseStat
+    ).toBe(164);
+  });
+
+  // 雪絨蛾 特防種族 105 → floor((210+31)×0.5)+5 = 110；冰鱗粉 ×2 = 220
+  it('冰鱗粉把特殊防禦變成兩倍', () => {
+    expect(calc(mon('gallade'), mon('frosmoth'), 'boomburst').defenseStat).toBe(110);
+    expect(
+      calc(mon('gallade'), mon('frosmoth', { abilityId: 'icescales' }), 'boomburst').defenseStat
+    ).toBe(220);
+  });
+
+  it('冰鱗粉不影響物理招', () => {
+    expect(
+      calc(mon('snorlax'), mon('frosmoth', { abilityId: 'icescales' }), 'closecombat').defenseStat
+    ).toBe(80);
+  });
+});
+
+describe('特性：四災', () => {
+  // 災禍之劍掛在攻方身上，降的是守方的防禦：水箭龜 120 → floor(120×0.75) = 90
+  it('災禍之劍降低守方的物理防禦', () => {
+    const r = calc(mon('snorlax', { abilityId: 'swordofruin' }), mon('blastoise'), 'closecombat');
+    expect(r.defenseStat).toBe(90);
+    // 22×120×130 = 343200 → /90 = 3813 → /50 = 76 → +2 = 78
+    expect(r.max).toBe(78);
+    expect(r.min).toBe(66); // floor(78×0.85) = 66
+  });
+
+  // 災禍之簡掛在守方身上，降的是攻方的攻擊：卡比獸 130 → floor(130×0.75) = 97
+  it('災禍之簡降低攻方的攻擊', () => {
+    const r = calc(mon('snorlax'), mon('blastoise', { abilityId: 'tabletsofruin' }), 'closecombat');
+    expect(r.attackStat).toBe(97);
+  });
+
+  it('災禍之玉降低守方的特殊防禦、災禍之鼎降低攻方的特攻', () => {
+    // 卡比獸 特防 130 → floor(130×0.75) = 97
+    expect(
+      calc(mon('clawitzer', { abilityId: 'beadsofruin' }), mon('snorlax'), 'darkpulse').defenseStat
+    ).toBe(97);
+    // 鋼炮臂蝦 特攻 140 → floor(140×0.75) = 105
+    expect(
+      calc(mon('clawitzer'), mon('snorlax', { abilityId: 'vesselofruin' }), 'darkpulse').attackStat
+    ).toBe(105);
+  });
+
+  it('破格無視不了四災', () => {
+    const r = calc(
+      mon('pinsir', { abilityId: 'moldbreaker' }),
+      mon('blastoise', { abilityId: 'tabletsofruin' }),
+      'closecombat'
+    );
+    expect(r.attackStat).toBe(108); // floor(145×0.75)
+  });
+});
+
+describe('特性：招式加成（算在基礎威力那一段）', () => {
+  // 巨鉗螳螂 攻擊 150、水箭龜 防禦 120、電光一閃威力 40、一般打水 ×1 且非本系
+  // 無特性：22×40×150 = 132000 → /120 = 1100 → /50 = 22 → +2 = 24
+  // 技術高手：威力 40 → pokeRound(40×6144/4096) = 60
+  //           22×60×150 = 198000 → /120 = 1650 → /50 = 33 → +2 = 35
+  it('技術高手讓威力 60 以下的招 ×1.5', () => {
+    expect(calc(mon('scizor'), mon('blastoise'), 'quickattack').max).toBe(24);
+    const t = calc(mon('scizor', { abilityId: 'technician' }), mon('blastoise'), 'quickattack');
+    expect(t.max).toBe(35);
+    expect(t.min).toBe(29); // floor(35×0.85) = 29
+  });
+
+  it('技術高手碰到威力超過 60 的招不發動', () => {
+    // 22×120×150 = 396000 → /120 = 3300 → /50 = 66 → +2 = 68
+    expect(calc(mon('scizor'), mon('blastoise'), 'closecombat').max).toBe(68);
+    expect(
+      calc(mon('scizor', { abilityId: 'technician' }), mon('blastoise'), 'closecombat').max
+    ).toBe(68);
+  });
+
+  // 硬爪 ×1.3 → 4096 進位後是 5325：pokeRound(120×5325/4096) = pokeRound(156.006) = 156
+  // 22×156×130 = 446160 → /120 = 3718 → /50 = 74 → +2 = 76
+  it('硬爪讓接觸招 ×1.3', () => {
+    expect(calc(mon('snorlax'), mon('blastoise'), 'closecombat').max).toBe(59);
+    const t = calc(mon('snorlax', { abilityId: 'toughclaws' }), mon('blastoise'), 'closecombat');
+    expect(t.max).toBe(76);
+    expect(t.min).toBe(64); // floor(76×0.85) = 64
+  });
+
+  it('硬爪碰到非接觸招不發動', () => {
+    // 岩崩沒有接觸旗標
+    const plain = calc(mon('pinsir'), mon('blastoise'), 'rockslide');
+    const claws = calc(mon('pinsir', { abilityId: 'toughclaws' }), mon('blastoise'), 'rockslide');
+    expect(claws.max).toBe(plain.max);
+  });
+
+  // 鐵拳 ×1.2 → 4915：pokeRound(75×4915/4096) = pokeRound(90.001) = 90
+  // 22×90×140 = 277200 → /85 = 3261 → /50 = 65 → +2 = 67
+  it('鐵拳讓拳類招 ×1.2', () => {
+    expect(calc(mon('hariyama'), mon('snorlax'), 'firepunch').max).toBe(56);
+    const t = calc(mon('hariyama', { abilityId: 'ironfist' }), mon('snorlax'), 'firepunch');
+    expect(t.max).toBe(67);
+    expect(t.min).toBe(56); // floor(67×0.85) = 56
+  });
+
+  // 強行 ×1.3：pokeRound(75×5325/4096) = pokeRound(97.504) = 98（這裡會進位）
+  // 22×98×122 = 263032 → /85 = 3094 → /50 = 61 → +2 = 63
+  it('強行讓有附加效果的招 ×1.3', () => {
+    expect(calc(mon('nidoking'), mon('snorlax'), 'firepunch').max).toBe(49);
+    const t = calc(mon('nidoking', { abilityId: 'sheerforce' }), mon('snorlax'), 'firepunch');
+    expect(t.max).toBe(63);
+    expect(t.min).toBe(53); // floor(63×0.85) = 53
+  });
+
+  it('強行碰到沒有附加效果的招不發動', () => {
+    const plain = calc(mon('gallade'), mon('snorlax'), 'leafblade');
+    const sf = calc(mon('gallade', { abilityId: 'sheerforce' }), mon('snorlax'), 'leafblade');
+    expect(sf.max).toBe(plain.max);
+  });
+
+  it('近身戰的「自身能力下降」不是附加效果，強行不加成', () => {
+    // 上游把它記成 effect_chance = 100，資料管線必須把這種排除掉
+    expect(dex.moves.get('closecombat')?.hasSecondary).toBeUndefined();
+    const plain = calc(mon('nidoking'), mon('snorlax'), 'closecombat');
+    const sf = calc(mon('nidoking', { abilityId: 'sheerforce' }), mon('snorlax'), 'closecombat');
+    expect(sf.max).toBe(plain.max);
+  });
+
+  // 超級發射器 ×1.5：pokeRound(80×6144/4096) = 120
+  // 22×120×140 = 369600 → /130 = 2843 → /50 = 56 → +2 = 58
+  it('超級發射器讓波動招 ×1.5', () => {
+    expect(calc(mon('clawitzer'), mon('snorlax'), 'darkpulse').max).toBe(39);
+    const t = calc(mon('clawitzer', { abilityId: 'megalauncher' }), mon('snorlax'), 'darkpulse');
+    expect(t.max).toBe(58);
+    expect(t.min).toBe(49); // floor(58×0.85) = 49
+  });
+
+  // 鋒銳 ×1.5：pokeRound(90×6144/4096) = 135
+  // 22×135×145 = 430650 → /85 = 5066 → /50 = 101 → +2 = 103
+  it('鋒銳讓切割招 ×1.5（切割旗標由人工表補）', () => {
+    expect(dex.moves.get('leafblade')?.flags).toContain('slicing');
+    expect(calc(mon('gallade'), mon('snorlax'), 'leafblade').max).toBe(69);
+    const t = calc(mon('gallade', { abilityId: 'sharpness' }), mon('snorlax'), 'leafblade');
+    expect(t.max).toBe(103);
+    expect(t.min).toBe(87); // floor(103×0.85) = 87
+  });
+
+  // 龐克搖滾 ×1.3：pokeRound(140×5325/4096) = pokeRound(182.007) = 182
+  // 22×182×134 = 536536 → /130 = 4127 → /50 = 82 → +2 = 84
+  it('龐克搖滾讓聲音招 ×1.3', () => {
+    expect(calc(mon('toxtricity'), mon('snorlax'), 'boomburst').max).toBe(65);
+    const t = calc(mon('toxtricity', { abilityId: 'punkrock' }), mon('snorlax'), 'boomburst');
+    expect(t.max).toBe(84);
+    expect(t.min).toBe(71); // floor(84×0.85) = 71
+  });
+
+  // 守方的龐克搖滾：22×140×85 = 261800 → /90 = 2908 → /50 = 58 → +2 = 60
+  // 最終倍率 0.5：pokeRound(60×0.5) = 30、pokeRound(51×0.5) = 25
+  it('龐克搖滾挨到聲音招時傷害減半', () => {
+    expect(calc(mon('gallade'), mon('toxtricity'), 'boomburst').max).toBe(60);
+    const t = calc(mon('gallade'), mon('toxtricity', { abilityId: 'punkrock' }), 'boomburst');
+    expect(t.max).toBe(30);
+    expect(t.min).toBe(25);
+  });
+
+  it('資料管線有把旗標寫進快照', () => {
+    expect(dex.moves.get('firepunch')?.flags).toEqual(['contact', 'punch']);
+    expect(dex.moves.get('darkpulse')?.flags).toEqual(['pulse']);
+    expect(dex.moves.get('boomburst')?.flags).toEqual(['sound']);
+    expect(dex.moves.get('crunch')?.flags).toContain('bite');
+    expect(dex.moves.get('rockslide')?.flags ?? []).not.toContain('contact');
+  });
+});
+
+describe('特性：減傷與破格', () => {
+  // 凱羅斯 攻擊 145、快龍 防禦 115、岩崩 75、岩石打龍/飛行 = 2 倍
+  // 22×75×145 = 239250 → /115 = 2080 → /50 = 41 → +2 = 43
+  // 滿血多重鱗片：floor(43×2) = 86 → pokeRound(86×0.5) = 43
+  it('多重鱗片在滿血時把傷害減半', () => {
+    const plain = calc(mon('pinsir'), mon('dragonite'), 'rockslide');
+    expect(plain.max).toBe(86);
+    const ms = calc(mon('pinsir'), mon('dragonite', { abilityId: 'multiscale' }), 'rockslide');
+    expect(ms.max).toBe(43);
+    expect(ms.min).toBe(36); // floor(43×0.85) = 36 → ×2 = 72 → pokeRound(36) = 36
+  });
+
+  it('多重鱗片不是滿血就不發動', () => {
+    const r = calc(
+      mon('pinsir'),
+      mon('dragonite', { abilityId: 'multiscale', hpPercent: 0.99 }),
+      'rockslide'
+    );
+    expect(r.max).toBe(86);
+  });
+
+  it('破格無視多重鱗片', () => {
+    const r = calc(
+      mon('pinsir', { abilityId: 'moldbreaker' }),
+      mon('dragonite', { abilityId: 'multiscale' }),
+      'rockslide'
+    );
+    expect(r.max).toBe(86);
+    expect(r.notes.join()).toContain('無視守方特性');
+  });
+
+  // 露奈雅拉 防禦 109：22×75×145 = 239250 → /109 = 2194 → /50 = 43 → +2 = 45
+  it('破格無視不了幻影防守', () => {
+    expect(calc(mon('pinsir'), mon('lunala'), 'rockslide').max).toBe(45);
+    const r = calc(
+      mon('pinsir', { abilityId: 'moldbreaker' }),
+      mon('lunala', { abilityId: 'shadowshield' }),
+      'rockslide'
+    );
+    expect(r.max).toBe(22); // pokeRound(45×0.5) = 22
+    expect(r.min).toBe(19); // floor(45×0.85) = 38 → pokeRound(19) = 19
+  });
+
+  // 厚脂肪砍的是攻方的攻擊實數值：140 → floor(140×0.5) = 70
+  // 22×75×70 = 115500 → /85 = 1358 → /50 = 27 → +2 = 29
+  it('厚脂肪把火、冰招的攻擊砍半', () => {
+    const r = calc(mon('hariyama'), mon('snorlax', { abilityId: 'thickfat' }), 'firepunch');
+    expect(r.attackStat).toBe(70);
+    expect(r.max).toBe(29);
+    expect(r.min).toBe(24); // floor(29×0.85) = 24
+  });
+
+  it('厚脂肪對其他屬性沒有作用', () => {
+    const r = calc(mon('hariyama'), mon('snorlax', { abilityId: 'thickfat' }), 'closecombat');
+    expect(r.attackStat).toBe(140);
+  });
+
+  // 火焰拳打巨鉗螳螂：蟲 2 × 鋼 2 = 4 倍
+  // 22×75×140 = 231000 → /120 = 1925 → /50 = 38 → +2 = 40 → ×4 = 160
+  it('堅硬岩石只在效果絕佳時減傷 ×0.75', () => {
+    expect(calc(mon('hariyama'), mon('scizor'), 'firepunch').max).toBe(160);
+    expect(
+      calc(mon('hariyama'), mon('scizor', { abilityId: 'solidrock' }), 'firepunch').max
+    ).toBe(120); // pokeRound(160×0.75)
+    // 一般倍率的招不減
+    const plain = calc(mon('snorlax'), mon('scizor'), 'closecombat');
+    const rock = calc(mon('snorlax'), mon('scizor', { abilityId: 'solidrock' }), 'closecombat');
+    expect(rock.max).toBe(plain.max);
+  });
+});
+
+describe('特性：威嚇', () => {
+  // 卡比獸 攻擊 130，威嚇 −1 階 → floor(130 × 2/3) = 86
+  // 22×120×86 = 227040 → /100 = 2270 → /50 = 45 → +2 = 47
+  it('威嚇把攻方的攻擊降一階並算進傷害', () => {
+    expect(calc(mon('snorlax'), mon('arcanine'), 'closecombat').max).toBe(70);
+    const r = calc(mon('snorlax'), mon('arcanine', { abilityId: 'intimidate' }), 'closecombat');
+    expect(r.attackStat).toBe(86);
+    expect(r.max).toBe(47);
+    expect(r.min).toBe(39); // floor(47×0.85) = 39
+    expect(r.notes.join()).toContain('降了 1 階');
+  });
+
+  it('威嚇和自己調的能力階級會疊加', () => {
+    // +1 階和威嚇的 −1 階抵銷，回到原本的 130
+    const r = calc(
+      mon('snorlax', { boosts: { hp: 0, atk: 1, def: 0, spa: 0, spd: 0, spe: 0 } }),
+      mon('arcanine', { abilityId: 'intimidate' }),
+      'closecombat'
+    );
+    expect(r.attackStat).toBe(130);
+  });
+
+  it('威嚇不影響特攻招', () => {
+    const plain = calc(mon('clawitzer'), mon('arcanine'), 'darkpulse');
+    const intim = calc(mon('clawitzer'), mon('arcanine', { abilityId: 'intimidate' }), 'darkpulse');
+    expect(intim.attackStat).toBe(plain.attackStat);
+  });
+});
+
+describe('太晶化與適應力', () => {
+  // 鐵螯龍蝦 攻擊 140、卡比獸 防禦 85、蟹鉗錘 100、水打一般 ×1
+  // 22×100×140 = 308000 → /85 = 3623 → /50 = 72 → +2 = 74
+  const base = () => calc(mon('crawdaunt'), mon('snorlax'), 'crabhammer');
+
+  it('一般本系是 1.5 倍', () => {
+    const r = base();
+    expect(r.max).toBe(111); // pokeRound(74×1.5)
+    expect(r.min).toBe(93); // floor(74×0.85) = 62 → pokeRound(93)
+  });
+
+  it('適應力把本系拉到 2 倍', () => {
+    const r = calc(mon('crawdaunt', { abilityId: 'adaptability' }), mon('snorlax'), 'crabhammer');
+    expect(r.max).toBe(148);
+    expect(r.min).toBe(124);
+  });
+
+  it('太晶成原本就有的屬性是 2 倍', () => {
+    const r = calc(
+      mon('crawdaunt', { teraActive: true, teraType: 'water' }), mon('snorlax'), 'crabhammer'
+    );
+    expect(r.max).toBe(148);
+    expect(r.min).toBe(124);
+  });
+
+  it('太晶 + 適應力是 2.25 倍', () => {
+    const r = calc(
+      mon('crawdaunt', { abilityId: 'adaptability', teraActive: true, teraType: 'water' }),
+      mon('snorlax'), 'crabhammer'
+    );
+    expect(r.max).toBe(166); // pokeRound(74×2.25) = pokeRound(166.5) = 166
+    expect(r.min).toBe(139); // pokeRound(62×2.25) = pokeRound(139.5) = 139
+  });
+
+  it('太晶成新屬性時，原本屬性的招掉回 1.5 倍', () => {
+    const r = calc(
+      mon('crawdaunt', { teraActive: true, teraType: 'fire' }), mon('snorlax'), 'crabhammer'
+    );
+    expect(r.max).toBe(111);
+  });
+
+  it('守方太晶後，相剋表看的是太晶屬性', () => {
+    expect(calc(mon('pinsir'), mon('dragonite'), 'rockslide').effectiveness).toBe(2);
+    const r = calc(
+      mon('pinsir'), mon('dragonite', { teraActive: true, teraType: 'steel' }), 'rockslide'
+    );
+    expect(r.effectiveness).toBe(0.5);
+  });
+
+  it('星晶不換防禦屬性', () => {
+    const r = calc(
+      mon('pinsir'), mon('dragonite', { teraActive: true, teraType: 'stellar' }), 'rockslide'
+    );
+    expect(r.effectiveness).toBe(2);
+    expect(r.max).toBe(86);
+  });
+
+  it('星晶讓原本就有的屬性照 2 倍算', () => {
+    const r = calc(
+      mon('crawdaunt', { teraActive: true, teraType: 'stellar' }), mon('snorlax'), 'crabhammer'
+    );
+    expect(r.max).toBe(148);
+    expect(r.min).toBe(124);
+  });
+
+  // 近身戰：22×120×140 = 369600 → /85 = 4348 → /50 = 86 → +2 = 88，格鬥打一般 ×2
+  it('星晶讓非本系招也有 1.2 倍', () => {
+    expect(calc(mon('crawdaunt'), mon('snorlax'), 'closecombat').max).toBe(176); // 88×2
+    const r = calc(
+      mon('crawdaunt', { teraActive: true, teraType: 'stellar' }), mon('snorlax'), 'closecombat'
+    );
+    expect(r.max).toBe(212); // pokeRound(88×1.2) = 106 → ×2 = 212
+    expect(r.min).toBe(178); // floor(88×0.85) = 74 → pokeRound(88.8) = 89 → ×2 = 178
+  });
+
+  it('星晶 + 適應力對非本系招沒有額外加成', () => {
+    const a = calc(
+      mon('crawdaunt', { teraActive: true, teraType: 'stellar' }), mon('snorlax'), 'closecombat'
+    );
+    const b = calc(
+      mon('crawdaunt', { abilityId: 'adaptability', teraActive: true, teraType: 'stellar' }),
+      mon('snorlax'), 'closecombat'
+    );
+    expect(b.max).toBe(a.max);
+  });
+});
+
+describe('道具：屬性強化與半減果', () => {
+  it('全 18 種屬性強化道具都在快照裡，而且都是 ×1.2', () => {
+    const boosters = [...dex.items.values()].filter((i) =>
+      i.effects.some((e) => e.type === 'typeMultiplier')
+    );
+    expect(boosters).toHaveLength(18);
+    const types = new Set(
+      boosters.map((i) => i.effects.find((e) => e.type === 'typeMultiplier')!.moveType)
+    );
+    expect(types.size).toBe(18);
+    for (const i of boosters) {
+      expect(i.effects.find((e) => e.type === 'typeMultiplier')!.value).toBe(1.2);
+    }
+  });
+
+  it('全 18 種半減果都在快照裡', () => {
+    const berries = [...dex.items.values()].filter((i) =>
+      i.effects.some((e) => e.type === 'typeDamageTakenMultiplier')
+    );
+    expect(berries).toHaveLength(18);
+  });
+
+  // 火焰拳打巨鉗螳螂 4 倍 = 160；巧可果再 ×0.5
+  it('巧可果在被火屬性打到效果絕佳時減半', () => {
+    const r = calc(mon('hariyama'), mon('scizor', { itemId: 'occaberry' }), 'firepunch');
+    expect(r.max).toBe(80);
+    expect(r.min).toBe(68); // 136 → pokeRound(68)
+  });
+
+  it('不是效果絕佳時半減果不發動', () => {
+    // 火打水是 0.5 倍：22×75×140 = 231000 → /120 = 1925 → /50 = 38 → +2 = 40 → floor(40×0.5) = 20
+    const plain = calc(mon('hariyama'), mon('blastoise'), 'firepunch');
+    const berry = calc(mon('hariyama'), mon('blastoise', { itemId: 'occaberry' }), 'firepunch');
+    expect(plain.max).toBe(20);
+    expect(berry.max).toBe(20);
+  });
+
+  // 燈漿果不看效果絕佳：一般屬性打誰都不會是效果絕佳，加了條件就永遠不發動
+  it('燈漿果不管倍率都讓一般招減半', () => {
+    // 22×140×85 = 261800 → /125 = 2094 → /50 = 41 → +2 = 43
+    expect(calc(mon('gallade'), mon('blastoise'), 'boomburst').max).toBe(43);
+    const r = calc(mon('gallade'), mon('blastoise', { itemId: 'chilanberry' }), 'boomburst');
+    expect(r.max).toBe(21); // pokeRound(43×0.5) = 21
+    expect(r.min).toBe(18); // floor(43×0.85) = 36 → pokeRound(18) = 18
+  });
+
+  it('機靈骰子用的是上游的官方譯名', () => {
+    expect(dex.items.get('loadeddice')?.name.zhHant).toBe('老千骰子');
+  });
+});
+
+describe('道具：打不落與持有者限制', () => {
+  it('超級石、面具、朽劍朽盾都標了 unknockable', () => {
+    for (const id of ['wellspringmask', 'hearthflamemask', 'cornerstonemask', 'rustedsword']) {
+      expect(dex.items.get(id)?.unknockable).toBe(true);
+    }
+    expect(dex.items.get('lifeorb')?.unknockable).toBeUndefined();
+  });
+
+  // 拍落威力 65。守方拿生命寶珠 → pokeRound(65×1.5) = 97
+  // 22×97×130 = 277420 → /104 = 2667 → /50 = 53 → +2 = 55
+  it('守方拿一般道具時拍落有 ×1.5', () => {
+    const r = calc(
+      mon('snorlax'), mon('ogerponwellspringmask', { itemId: 'lifeorb' }), 'knockoff'
+    );
+    expect(r.max).toBe(55);
+    expect(r.min).toBe(46); // floor(55×0.85) = 46
+  });
+
+  // 面具打不落 → 威力維持 65
+  // 22×65×130 = 185900 → /104 = 1787 → /50 = 35 → +2 = 37
+  it('守方拿打不落的道具時拍落沒有加成', () => {
+    const r = calc(
+      mon('snorlax'), mon('ogerponwellspringmask', { itemId: 'wellspringmask' }), 'knockoff'
+    );
+    expect(r.max).toBe(37);
+    expect(r.notes.join()).toContain('打不落');
+  });
+
+  // 面具只對厄鬼椪有效：22×120×140 = 369600 → /120 = 3080 → /50 = 61 → +2 = 63
+  // 再 ×1.2 → pokeRound(75.6) = 76
+  it('面具給厄鬼椪拿才有 ×1.2', () => {
+    const plain = calc(mon('ogerponwellspringmask'), mon('blastoise'), 'closecombat');
+    expect(plain.max).toBe(63);
+    const held = calc(
+      mon('ogerponwellspringmask', { itemId: 'wellspringmask' }), mon('blastoise'), 'closecombat'
+    );
+    expect(held.max).toBe(76);
+    expect(held.min).toBe(64); // floor(63×0.85) = 53 → pokeRound(63.6) = 64
+  });
+
+  it('面具給別人拿等於沒拿，而且會講出來', () => {
+    const r = calc(mon('snorlax', { itemId: 'wellspringmask' }), mon('blastoise'), 'closecombat');
+    expect(r.max).toBe(59); // 和沒拿道具一樣
+    expect(r.notes.join()).toContain('只對特定寶可夢有效');
+  });
+});

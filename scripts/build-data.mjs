@@ -25,7 +25,9 @@ import { abilities } from './seed/abilities.mjs';
 import { typeChart, typeNames, natures, championsRemovedNatures, mechanicsByPlatform } from './seed/mechanics.mjs';
 import { zhuyinMap, keyboardToZhuyin } from './seed/zhuyin.mjs';
 import { manualAliases } from './seed/aliases-manual.mjs';
-import { moveEffects, extraItems } from './seed/move-effects.mjs';
+import { moveEffects } from './seed/move-effects.mjs';
+import { itemExtras } from './seed/item-effects.mjs';
+import { manualMoveFlags, sheerForceExtra } from './seed/move-flags-manual.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = join(__dirname, '..', 'public', 'data');
@@ -92,6 +94,35 @@ function readEngineVocabulary() {
   return { effects, conditions };
 }
 
+/** 人工旗標名單必須指到真的存在的招式，而且旗標要是引擎認得的。 */
+function validateManualFlags(fullDex) {
+  const known = readEngineMoveFlags();
+  const problems = [];
+  const ids = fullDex ? new Set(fullDex.moves.map((m) => m.id)) : null;
+  for (const moveId of sheerForceExtra) {
+    if (ids && !ids.has(moveId)) problems.push(`強行名單：招式 "${moveId}" 不存在`);
+  }
+  for (const [moveId, flags] of Object.entries(manualMoveFlags)) {
+    if (ids && !ids.has(moveId)) problems.push(`人工旗標：招式 "${moveId}" 不存在`);
+    for (const f of flags) {
+      if (known && !known.has(f)) problems.push(`人工旗標：${moveId} 的 "${f}" 不是引擎認得的旗標`);
+    }
+  }
+  return problems;
+}
+
+function readEngineMoveFlags() {
+  const path = join(__dirname, '..', 'src', 'engine', 'effects.ts');
+  if (!existsSync(path)) return null;
+  const src = readFileSync(path, 'utf8');
+  const at = src.indexOf('MOVE_FLAGS = new Set<string>([');
+  if (at < 0) return null;
+  const open = src.indexOf('[', at);
+  const close = src.indexOf(']);', open);
+  if (close < 0) return null;
+  return new Set([...src.slice(open, close).matchAll(/'([^']+)'/g)].map((x) => x[1]));
+}
+
 function validateMoveEffects() {
   const vocab = readEngineVocabulary();
   if (!vocab) {
@@ -99,17 +130,63 @@ function validateMoveEffects() {
     return [];
   }
   const problems = [];
-  for (const [moveId, list] of Object.entries(moveEffects)) {
+  const checkList = (owner, list) => {
     for (const e of list) {
       if (!e.cosmetic && !vocab.effects.has(e.type)) {
-        problems.push(`${moveId}：效果原語 "${e.type}" 沒有在引擎註冊`);
+        problems.push(`${owner}：效果原語 "${e.type}" 沒有在引擎註冊`);
       }
       if (e.type === 'powerMultiplierIf' && !vocab.conditions.has(e.condition)) {
-        problems.push(`${moveId}：條件 "${e.condition}" 不是合法的 POWER_CONDITIONS`);
+        problems.push(`${owner}：條件 "${e.condition}" 不是合法的 POWER_CONDITIONS`);
       }
     }
-  }
+  };
+  for (const [moveId, list] of Object.entries(moveEffects)) checkList(moveId, list);
+  for (const [itemId, spec] of Object.entries(itemExtras)) checkList(itemId, spec.effects ?? []);
+  for (const a of abilities) checkList(a.id, a.effects ?? []);
+  for (const i of items) checkList(i.id, i.effects ?? []);
   return problems;
+}
+
+/**
+ * 道具清單：人工名單（items.mjs）+ 補充表（item-effects.mjs），
+ * 名字一律改成上游的官方譯名。
+ *
+ * 名字是事實，上游比我們準（之前人工表把不融冰寫成「神奇瓷片」就是例子）；
+ * 效果、別名、賽制是判斷，永遠由人工表說了算。
+ */
+function buildItems(fullDex) {
+  const upstreamNames = new Map((fullDex?.itemNames ?? []).map((i) => [i.id, i.name]));
+  const merged = new Map();
+
+  for (const it of items) merged.set(it.id, { ...it });
+
+  for (const [id, spec] of Object.entries(itemExtras)) {
+    const prev = merged.get(id);
+    const aliases = [...new Set([...(prev?.aliases ?? []), ...(spec.aliases ?? [])])];
+    merged.set(id, {
+      id,
+      name: prev?.name ?? { zhHant: id, en: id },
+      ...(aliases.length ? { aliases } : {}),
+      // 人工名單已經寫過的效果優先（例如 charcoal 兩邊都有，結果一樣）
+      effects: prev?.effects ?? spec.effects ?? [],
+      ...(spec.unknockable ? { unknockable: true } : {}),
+      ...(spec.requiresHolder ? { requiresHolder: spec.requiresHolder } : {}),
+      platforms: prev?.platforms ?? spec.platforms ?? ['sv'],
+    });
+  }
+
+  let renamed = 0;
+  const out = [...merged.values()].map((it) => {
+    const name = upstreamNames.get(it.id);
+    if (name && name.zhHant !== it.name.zhHant) renamed++;
+    return name ? { ...it, name } : it;
+  });
+  const unknown = out.filter((it) => !upstreamNames.get(it.id)).map((it) => it.id);
+  console.log(
+    `[item] ${out.length} 個（${renamed} 個換成上游官方譯名）` +
+    (unknown.length ? `，上游找不到：${unknown.join(', ')}` : '')
+  );
+  return out;
 }
 
 /**
@@ -150,6 +227,7 @@ function buildFullDex() {
 
   // Z 招式、極巨招式之類沒有任何寶可夢「學得會」的條目留著只會讓選單變難用。
   // 判斷方式是資料驅動的：沒出現在任何一份學習表裡就不收，人工表寫過的一律保留。
+  const sheerForceSet = new Set(sheerForceExtra);
   const learnable = new Set();
   for (const list of Object.values(gen.learnsets ?? {})) for (const id of list) learnable.add(id);
   const keepMove = (m) => learnable.size === 0 || learnable.has(m.id) || seedMoves.has(m.id);
@@ -170,8 +248,15 @@ function buildFullDex() {
     // 下面的條件只能「加上」旗標，拿不掉。
     const { hasExtraEffect, unverified, ...rest } = m;
     void hasExtraEffect;
+    // 上游沒有 slicing 旗標，鋒銳要靠人工名單補上
+    const extraFlags = manualMoveFlags[m.id];
+    const flags = extraFlags
+      ? [...new Set([...(rest.flags ?? []), ...extraFlags])].sort()
+      : rest.flags;
     return {
       ...rest,
+      ...(flags?.length ? { flags } : {}),
+      ...(sheerForceSet.has(m.id) ? { hasSecondary: true } : {}),
       // 威力由局勢決定的招，上游 power 是 null，給個 0 當佔位，引擎會覆寫掉
       ...(computable && rest.power === null ? { power: 0 } : {}),
       effects,
@@ -226,14 +311,14 @@ function buildFullDex() {
     ` / ${outAbilities.length} 特性 / 學習表 ${Object.keys(learnsets).length} 筆 ${combos} 組合`
   );
 
-  return { pokemon: outPokemon, moves: outMoves, abilities: outAbilities, learnsets };
+  return { pokemon: outPokemon, moves: outMoves, abilities: outAbilities, learnsets, itemNames: gen.items ?? [] };
 }
 
 const byPlatform = (list, platform) =>
   list.filter((e) => !e.platforms || e.platforms.includes(platform));
 
 /** 產生一個 regulation 的自包含快照。 */
-function buildRegulation(reg, fullDex) {
+function buildRegulation(reg, fullDex, allItems) {
   const mech = mechanicsByPlatform[reg.platform];
   if (!mech) throw new Error(`未知平台：${reg.platform}`);
 
@@ -271,7 +356,7 @@ function buildRegulation(reg, fullDex) {
       : byPlatform(moves, reg.platform).map(strip).map((m) =>
           moveEffects[m.id] ? { ...m, effects: moveEffects[m.id] } : m
         ),
-    items: byPlatform([...items, ...extraItems], reg.platform).map(strip),
+    items: byPlatform(allItems, reg.platform).map(strip),
     abilities: useFull ? fullDex.abilities : abilities.map(strip),
   };
 
@@ -396,7 +481,15 @@ function main() {
 
   const fullDex = buildFullDex();
   if (!fullDex) console.warn('[warn] 沒有全圖鑑資料，本傳賽制會退回種子名單（請先執行 npm run data:pokedex）');
-  const snapshots = REGULATIONS.map((reg) => buildRegulation(reg, fullDex));
+
+  const flagProblems = validateManualFlags(fullDex);
+  if (flagProblems.length > 0) {
+    console.error('[旗標] 人工旗標名單有問題，拒絕產生資料：');
+    for (const p of flagProblems) console.error('  - ' + p);
+    process.exit(1);
+  }
+  const allItems = buildItems(fullDex);
+  const snapshots = REGULATIONS.map((reg) => buildRegulation(reg, fullDex, allItems));
   const problems = [];
   const changelog = [];
 

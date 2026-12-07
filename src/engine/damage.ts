@@ -11,7 +11,7 @@
 
 import { buildDex, typeEffectiveness, type Dex } from '../data/dex';
 import type {
-  Effect, Mechanics, Move, Species, StatKey, Status, Terrain, TypeKey, Weather,
+  Effect, Mechanics, Move, Species, StatKey, Status, Terrain, TeraType, TypeKey, Weather,
 } from '../data/types';
 import { findEffect, findUnsupported, hasEffect, type EffectWarning } from './effects';
 import { calcAllStats, stageMultiplier } from './stats';
@@ -32,7 +32,7 @@ export interface SideBuild {
   /** 目前 HP 佔最大值的比例，0~1 */
   hpPercent: number;
   teraActive: boolean;
-  teraType: TypeKey | null;
+  teraType: TeraType | null;
 }
 
 export interface FieldState {
@@ -80,6 +80,43 @@ export function pokeRound(n: number): number {
 
 const chain = (value: number, multiplier: number): number => pokeRound(value * multiplier);
 
+/**
+ * 第九世代的倍率鏈。遊戲內部所有倍率都是 4096 分之幾的整數，
+ * 一串倍率是「先在 4096 精度下乘完，最後才取一次整」，
+ * 不是逐項四捨五入 —— 兩種算法在多個倍率疊加時會差 1 點傷害。
+ */
+const MOD_SCALE = 4096;
+const toMod = (value: number): number => Math.round(value * MOD_SCALE);
+
+function chainMods(mods: number[]): number {
+  let m = MOD_SCALE;
+  for (const mod of mods) {
+    if (mod !== MOD_SCALE) m = Math.floor((m * mod + MOD_SCALE / 2) / MOD_SCALE);
+  }
+  return m;
+}
+
+const applyMod = (value: number, mod: number): number => pokeRound((value * mod) / MOD_SCALE);
+
+/** 招式旗標的中文說法，用在計算說明裡。 */
+const FLAG_LABEL: Record<string, string> = {
+  contact: '接觸', punch: '拳', sound: '聲音', pulse: '波動',
+  bite: '啃咬', slicing: '切割', ballistics: '彈丸',
+};
+
+/**
+ * 招式有沒有這個旗標。
+ * 上游抓到的 move.flags 是主要來源；Champions 的人工招式表沒有 flags，
+ * 但接觸招會寫 { type: 'contact' }，所以接觸也認那個，硬爪在兩邊都能用。
+ */
+function moveHasFlag(move: Move, flag: string): boolean {
+  if (move.flags?.includes(flag)) return true;
+  if (flag === 'contact') return hasEffect(move.effects, 'contact');
+  return false;
+}
+
+const clampStage = (n: number): number => Math.max(-6, Math.min(6, n));
+
 function emptyResult(reason: string, warnings: EffectWarning[] = []): DamageResult {
   return {
     ok: false, reason, rolls: [], min: 0, max: 0, minPercent: 0, maxPercent: 0,
@@ -88,39 +125,115 @@ function emptyResult(reason: string, warnings: EffectWarning[] = []): DamageResu
   };
 }
 
-/** 太晶化後的實際屬性。 */
+/**
+ * 太晶化後的「防禦」屬性。
+ * 星晶是例外：它只影響攻擊面，防禦屬性維持原本的，所以這裡原樣回傳。
+ */
 export function effectiveTypes(species: Species, side: SideBuild, mech: Mechanics): TypeKey[] {
-  if (mech.tera.enabled && side.teraActive && side.teraType) return [side.teraType];
-  return species.types;
+  if (!mech.tera.enabled || !side.teraActive || !side.teraType) return species.types;
+  if (side.teraType === 'stellar') return species.types;
+  return [side.teraType];
 }
 
-/** 本系加成倍率。 */
+/**
+ * 本系加成倍率。第九世代一共五種情況：
+ *
+ *   太晶屬性 = 原本就有的屬性，招式也是它   → 2.0（適應力 2.25）
+ *   太晶成新屬性，用的是太晶屬性的招         → 1.5（適應力 2.0）
+ *   招式是原本的屬性（沒太晶、或太晶成別的） → 1.5（適應力 2.0）
+ *   星晶：原本就有的屬性                     → 2.0（適應力 2.25）
+ *   星晶：其餘屬性                           → 1.2（適應力不影響）
+ */
 function stabMultiplier(
   species: Species, side: SideBuild, moveType: TypeKey, mech: Mechanics, adaptability: boolean
 ): number {
   const original = species.types.includes(moveType);
-  const tera = mech.tera.enabled && side.teraActive && side.teraType === moveType;
-  if (tera && original) return mech.tera.stabWithOriginalType;      // 2.0
-  if (tera) return mech.tera.stabNewType;                            // 1.5
+  const teraOn = mech.tera.enabled && side.teraActive && !!side.teraType;
+
+  if (teraOn && side.teraType === 'stellar') {
+    if (!original) return mech.tera.stellarOtherTypes;
+    return adaptability ? mech.tera.stellarAdaptabilityOriginalType : mech.tera.stellarOriginalType;
+  }
+
+  const tera = teraOn && side.teraType === moveType;
+  if (tera && original) {
+    return adaptability ? mech.tera.adaptabilityStabWithOriginalType : mech.tera.stabWithOriginalType;
+  }
+  if (tera) return adaptability ? mech.adaptabilityStab : mech.tera.stabNewType;
   if (original) return adaptability ? mech.adaptabilityStab : mech.stab;
   return 1;
 }
 
+interface SideEffects {
+  /** 道具 + 特性的全部效果 */
+  effects: Effect[];
+  itemEffects: Effect[];
+  abilityEffects: Effect[];
+  warnings: EffectWarning[];
+  /** 道具存在但持有者不對（面具給了不是厄鬼椪的人） */
+  blockedItem?: string;
+}
+
 /** 收集一方所有生效的效果（道具 + 特性）。 */
-function sideEffects(dex: Dex, side: SideBuild): { effects: Effect[]; warnings: EffectWarning[] } {
-  const effects: Effect[] = [];
+function sideEffects(dex: Dex, side: SideBuild): SideEffects {
   const warnings: EffectWarning[] = [];
+  const itemEffects: Effect[] = [];
+  const abilityEffects: Effect[] = [];
+  let blockedItem: string | undefined;
+
   const item = side.itemId ? dex.items.get(side.itemId) : undefined;
-  const ability = side.abilityId ? dex.abilities.get(side.abilityId) : undefined;
   if (item) {
-    effects.push(...item.effects);
-    warnings.push(...findUnsupported(item.effects, `道具：${item.name.zhHant}`));
+    // 面具、朽劍這類道具只對特定寶可夢有效，給別人拿等於沒拿。
+    if (item.requiresHolder && !item.requiresHolder.includes(side.speciesId)) {
+      blockedItem = item.name.zhHant;
+    } else {
+      itemEffects.push(...item.effects);
+      warnings.push(...findUnsupported(item.effects, `道具：${item.name.zhHant}`));
+    }
   }
+
+  const ability = side.abilityId ? dex.abilities.get(side.abilityId) : undefined;
   if (ability) {
-    effects.push(...ability.effects);
+    abilityEffects.push(...ability.effects);
     warnings.push(...findUnsupported(ability.effects, `特性：${ability.name.zhHant}`));
   }
-  return { effects, warnings };
+
+  return {
+    effects: [...itemEffects, ...abilityEffects],
+    itemEffects, abilityEffects, warnings, blockedItem,
+  };
+}
+
+/**
+ * 掛在對面身上、但作用在這一側能力值的效果，換算成普通的 statMultiplier。
+ *
+ *   foeStatMultiplier       四災：降低場上其他寶可夢的某項能力 ×0.75
+ *   foeTypeAttackMultiplier 厚脂肪、耐熱：把打過來的火／冰招的攻擊砍半
+ */
+function foeStatMods(foeEffects: Effect[], stat: StatKey, moveType: TypeKey): Effect[] {
+  const out: Effect[] = [];
+  for (const e of foeEffects) {
+    if (e.type === 'foeStatMultiplier' && e.stat === stat) {
+      out.push({ type: 'statMultiplier', stat, value: e.value });
+    }
+    if (
+      e.type === 'foeTypeAttackMultiplier' &&
+      (stat === 'atk' || stat === 'spa') &&
+      Array.isArray(e.moveTypes) && (e.moveTypes as TypeKey[]).includes(moveType)
+    ) {
+      out.push({ type: 'statMultiplier', stat, value: e.value });
+    }
+  }
+  return out;
+}
+
+/** 威嚇這類「上場時降對面能力」的效果，換算成能力階級的增減。 */
+function foeStageDelta(foeEffects: Effect[], stat: StatKey): number {
+  let delta = 0;
+  for (const e of foeEffects) {
+    if (e.type === 'onEntryFoeStatDrop' && e.stat === stat) delta -= (e.stages as number) ?? 1;
+  }
+  return delta;
 }
 
 /** 套用所有會改變「能力值」的效果（不是傷害倍率）。 */
@@ -182,7 +295,8 @@ function stepPower(steps: Array<[number, number]>, value: number): number {
 
 /** powerMultiplierIf 的條件判斷。條件寫錯字一律當成不成立。 */
 function conditionMet(
-  e: Effect, attacker: SideBuild, defender: SideBuild, field: FieldState
+  e: Effect, attacker: SideBuild, defender: SideBuild, field: FieldState,
+  targetItemKnockable: boolean
 ): boolean {
   switch (e.condition) {
     case 'attackerStatus': {
@@ -195,7 +309,8 @@ function conditionMet(
     case 'attackerNoItem':
       return !attacker.itemId;
     case 'targetHasItem':
-      return !!defender.itemId;
+      // 打不落的道具（超級石、面具、朽劍朽盾）不算，拍落拿不到那 ×1.5
+      return !!defender.itemId && targetItemKnockable;
     case 'attackerWasHit':
       return field.attackerWasHit;
     default:
@@ -259,8 +374,30 @@ export function calculate({ dex, attacker, defender, moveId, field }: CalcInput)
 
   warnings.push(...findUnsupported(move.effects, `招式：${move.name.zhHant}`));
   const atkSide = sideEffects(dex, attacker);
-  const defSide = sideEffects(dex, defender);
-  warnings.push(...atkSide.warnings, ...defSide.warnings);
+  const defSideRaw = sideEffects(dex, defender);
+  warnings.push(...atkSide.warnings, ...defSideRaw.warnings);
+  if (atkSide.blockedItem) notes.push(`攻方的${atkSide.blockedItem}只對特定寶可夢有效，這裡不計入。`);
+  if (defSideRaw.blockedItem) notes.push(`守方的${defSideRaw.blockedItem}只對特定寶可夢有效，這裡不計入。`);
+
+  // 破格：出招時無視守方的特性。四災與幻影防守這類標了 unignorable 的除外
+  // —— 它們不是「在這一招生效時才發動」的特性，破格擋不掉。
+  // 道具不受影響，所以只篩特性那一半。
+  const moldBreaker = hasEffect(atkSide.effects, 'moldBreaker');
+  const ignorable = defSideRaw.abilityEffects.filter((e) => !e.cosmetic && !e.unignorable);
+  const defSide: SideEffects = moldBreaker
+    ? {
+        ...defSideRaw,
+        effects: [
+          ...defSideRaw.itemEffects,
+          ...defSideRaw.abilityEffects.filter((e) => e.unignorable),
+        ],
+      }
+    : defSideRaw;
+  if (moldBreaker && ignorable.length > 0) notes.push('攻方特性無視守方特性。');
+
+  // 拍落只有在道具真的打得落時才有 ×1.5
+  const defItem = defender.itemId ? dex.items.get(defender.itemId) : undefined;
+  const targetItemKnockable = !!defItem && !defItem.unknockable;
 
   const defStats = calcAllStats(
     defSpecies.base, defender.level, defender.ivs, defender.invest,
@@ -269,7 +406,9 @@ export function calculate({ dex, attacker, defender, moveId, field }: CalcInput)
   const defenderHp = defStats.hp;
 
   // 殘傷：影響 KO 機率，先算好帶出去
-  const residual = computeResidual(atkSide.effects, defSide.effects, defenderHp, field);
+  // 殘傷用未經破格過濾的效果：破格只在出招那一瞬間無視特性，
+  // 不會讓對方的再生力或剩飯失效。
+  const residual = computeResidual(atkSide.effects, defSideRaw.effects, defenderHp, field);
 
   if (move.category === 'status') {
     const r = emptyResult('變化招，無直接傷害。', warnings);
@@ -378,21 +517,44 @@ export function calculate({ dex, attacker, defender, moveId, field }: CalcInput)
     notes.push('攻方特性無視守方能力變化。');
   }
 
+  // 威嚇：對面上場時就降過攻擊，和使用者自己調的階級疊加（上限仍是 ±6）。
+  // 用未過濾的效果，因為威嚇是上場時發動的，破格管不到。
+  const intimidateDelta = foeStageDelta(defSideRaw.effects, atkKey);
+  if (intimidateDelta !== 0) {
+    notes.push(`守方特性讓攻方的${atkKey === 'atk' ? '攻擊' : '特攻'}降了 ${-intimidateDelta} 階，已計入。`);
+  }
+
   // 欺詐用的是守方的攻擊實數值與守方的能力階級，但仍算在攻方頭上
   // （燒傷之類「使用者」的減益照樣套用）。
   let attackStat: number;
   if (useTargetAtk) {
     const stage = crit ? Math.max(0, defender.boosts.atk) : defender.boosts.atk;
     attackStat = Math.floor(defStats.atk * stageMultiplier(stage, mech));
-    attackStat = applyStatEffects(attackStat, 'atk', defSide.effects, defender, field, defSpecies);
+    // 欺詐用的是守方自己的攻擊，所以降它的是「攻方」身上的四災
+    attackStat = applyStatEffects(
+      attackStat, 'atk',
+      [...defSide.effects, ...foeStatMods(atkSide.effects, 'atk', move.type)],
+      defender, field, defSpecies
+    );
   } else {
-    const atkStage = crit ? Math.max(0, attacker.boosts[atkKey]) : attacker.boosts[atkKey];
+    const own = clampStage(attacker.boosts[atkKey] + intimidateDelta);
+    const atkStage = crit ? Math.max(0, own) : own;
     attackStat = Math.floor(atkStats[atkKey] * stageMultiplier(atkStage, mech));
-    attackStat = applyStatEffects(attackStat, atkKey, atkSide.effects, attacker, field, atkSpecies);
+    attackStat = applyStatEffects(
+      attackStat, atkKey,
+      // 四災與厚脂肪掛在守方身上，但降的是攻方的能力值
+      [...atkSide.effects, ...foeStatMods(defSide.effects, atkKey, move.type)],
+      attacker, field, atkSpecies
+    );
   }
 
   let defenseStat = Math.floor(defStats[defKey] * stageMultiplier(defStage, mech));
-  defenseStat = applyStatEffects(defenseStat, defKey, defSide.effects, defender, field, defSpecies);
+  defenseStat = applyStatEffects(
+    defenseStat, defKey,
+    // 災禍之劍／之玉掛在攻方身上，降的是守方的防禦
+    [...defSide.effects, ...foeStatMods(atkSide.effects, defKey, move.type)],
+    defender, field, defSpecies
+  );
   attackStat = Math.max(1, attackStat);
   defenseStat = Math.max(1, defenseStat);
 
@@ -432,9 +594,49 @@ export function calculate({ dex, attacker, defender, moveId, field }: CalcInput)
   // 條件加成：硬撐、雜技、禍不單行、報復、雪崩、拍落
   for (const e of move.effects) {
     if (e.type !== 'powerMultiplierIf') continue;
-    if (!conditionMet(e, attacker, defender, field)) continue;
+    if (!conditionMet(e, attacker, defender, field, targetItemKnockable)) {
+      if (e.condition === 'targetHasItem' && defItem?.unknockable) {
+        notes.push(`守方的${defItem.name.zhHant}打不落，這招拿不到加成。`);
+      }
+      continue;
+    }
     power = pokeRound(power * (e.value as number));
     notes.push(`${(e.label as string) ?? '條件成立'}，威力 ×${e.value} → ${power}。`);
+  }
+
+  // --- 特性／道具對威力的加成 ---
+  // 第九世代把技術高手、強行、硬爪、鐵拳這些都算在「基礎威力」那一段，
+  // 而且是一串倍率乘完才取整一次，所以這裡用 4096 的倍率鏈。
+  const bpMods: number[] = [];
+  for (const e of atkSide.effects) {
+    switch (e.type) {
+      case 'lowPowerMultiplier': {
+        const max = (e.maxPower as number) ?? 60;
+        if (power <= max) {
+          bpMods.push(toMod(e.value as number));
+          notes.push(`威力 ${power} 不超過 ${max}，攻方特性 ×${e.value}。`);
+        }
+        break;
+      }
+      case 'secondaryEffectMultiplier':
+        if (move.hasSecondary) {
+          bpMods.push(toMod(e.value as number));
+          notes.push(`攻方特性把附加效果換成威力 ×${e.value}（附加效果不再發動）。`);
+        }
+        break;
+      case 'moveFlagMultiplier':
+        if (moveHasFlag(move, e.flag as string)) {
+          bpMods.push(toMod(e.value as number));
+          notes.push(`${FLAG_LABEL[e.flag as string] ?? e.flag}類招式，攻方特性 ×${e.value}。`);
+        }
+        break;
+      default:
+        break;
+    }
+  }
+  if (bpMods.length > 0) {
+    power = Math.max(1, applyMod(power, chainMods(bpMods)));
+    notes.push(`套用特性／道具加成後威力 ${power}。`);
   }
 
   // 舊寫法的拍落，保留相容
@@ -465,8 +667,15 @@ export function calculate({ dex, attacker, defender, moveId, field }: CalcInput)
   const damage = baseDamageFor(power);
 
   // --- 本系、相剋、燒傷、最終倍率 ---
-  const adaptability = false; // 目前種子資料沒有適應力；原語已預留
+  const adaptability = hasEffect(atkSide.effects, 'adaptability');
   const stab = stabMultiplier(atkSpecies, attacker, move.type, mech, adaptability);
+  if (attacker.teraActive && attacker.teraType === 'stellar') {
+    notes.push(
+      atkSpecies.types.includes(move.type)
+        ? `星晶：原本就有的屬性照 ${stab} 倍算，防禦屬性維持原本的。`
+        : `星晶：非本系招式也有 ${stab} 倍加成，防禦屬性維持原本的。`
+    );
+  }
 
   // 無視燒傷減半的來源有兩種：攻方的特性（毅力），以及招式本身（硬撐）。
   const ignoresBurn =
@@ -598,11 +807,27 @@ function computeFinalMultiplier(input: FinalInput): number {
   }
 
   for (const e of defEffects) {
-    if (e.type !== 'damageTakenMultiplier') continue;
-    if (e.requiresFullHp && defender.hpPercent < 1) continue;
-    if (e.onlySuperEffective && effectiveness <= 1) continue;
-    mult *= e.value as number;
-    notes.push('守方特性減輕傷害。');
+    if (e.type === 'damageTakenMultiplier') {
+      if (e.requiresFullHp && defender.hpPercent < 1) continue;
+      if (e.onlySuperEffective && effectiveness <= 1) continue;
+      mult *= e.value as number;
+      notes.push(
+        e.requiresFullHp
+          ? `守方滿血，特性讓傷害 ×${e.value}。`
+          : `守方特性讓傷害 ×${e.value}。`
+      );
+    }
+    if (e.type === 'moveFlagDamageTakenMultiplier') {
+      if (!moveHasFlag(move, e.flag as string)) continue;
+      mult *= e.value as number;
+      notes.push(`守方特性讓${FLAG_LABEL[e.flag as string] ?? e.flag}類招式的傷害 ×${e.value}。`);
+    }
+    if (e.type === 'typeDamageTakenMultiplier') {
+      if (!Array.isArray(e.moveTypes) || !(e.moveTypes as TypeKey[]).includes(move.type)) continue;
+      if (e.onlySuperEffective && effectiveness <= 1) continue;
+      mult *= e.value as number;
+      notes.push(`${(e.label as string) ?? '守方'}讓這一招的傷害 ×${e.value}。`);
+    }
   }
 
   return mult;

@@ -87,12 +87,16 @@ async function main() {
     types, abilities, abilityNames, speciesNames,
     forms, formNames,
     moves, moveNames, targets,
+    moveFlags, moveFlagMap,
+    itemRows, itemNames,
   ] = await Promise.all([
     csv('pokemon'), csv('pokemon_species'), csv('pokemon_stats'),
     csv('pokemon_types'), csv('pokemon_abilities'),
     csv('types'), csv('abilities'), csv('ability_names'), csv('pokemon_species_names'),
     csv('pokemon_forms'), csv('pokemon_form_names'),
     csv('moves'), csv('move_names'), csv('move_targets'),
+    csv('move_flags'), csv('move_flag_map'),
+    csv('items'), csv('item_names'),
   ]);
 
   // ---- 對照表 -------------------------------------------------------------
@@ -107,6 +111,20 @@ async function main() {
   const moveZh = namesByLang(moveNames, 'move_id', LANG.zhHant);
   const moveEn = namesByLang(moveNames, 'move_id', LANG.en);
   const targetById = identifierMap(targets);
+
+  // 招式旗標。只留會影響傷害的那幾個：硬爪看 contact、鐵拳看 punch、
+  // 龐克搖滾看 sound、超級發射器看 pulse，另外 bite / ballistics 也先留著。
+  // 注意上游沒有第九世代新增的 slicing（鋒銳要用的），那個只能人工列。
+  const KEEP_FLAGS = new Set(['contact', 'punch', 'sound', 'pulse', 'bite', 'ballistics']);
+  const flagIdentById = identifierMap(moveFlags);
+  const flagsOfMove = new Map();
+  for (const r of moveFlagMap) {
+    const ident = flagIdentById.get(r.move_flag_id);
+    if (!ident || !KEEP_FLAGS.has(ident)) continue;
+    let list = flagsOfMove.get(r.move_id);
+    if (!list) flagsOfMove.set(r.move_id, (list = []));
+    list.push(ident);
+  }
 
   // 型態名稱：pokemon_id → 中文型態名（靈獸形態、連擊流…）
   const defaultFormByPokemon = new Map();
@@ -227,6 +245,7 @@ async function main() {
     moveIdByPid.set(m.id, id);
 
     const num = (v) => (v === '' || v === undefined ? null : Number(v));
+    const secondaryChance = num(m.effect_chance) ?? 0;
     moveList.push({
       id,
       name: { zhHant: moveZh.get(m.id) ?? moveEn.get(m.id) ?? prettify(m.identifier), en: moveEn.get(m.id) ?? prettify(m.identifier) },
@@ -239,6 +258,13 @@ async function main() {
       target: TARGET_MAP[targetById.get(m.target_id)] ?? 'normal',
       // 上游說它有「額外效果」（effect_id 1 = 單純造成傷害，沒有附加效果）。
       hasExtraEffect: Number(m.effect_id) !== 1,
+      // 旗標：接觸、拳、音、脈衝…特性加成要靠它判斷
+      ...(flagsOfMove.get(m.id)?.length ? { flags: flagsOfMove.get(m.id).sort() } : {}),
+      // 有「發動機率」的附加效果 → 強行（Sheer Force）會把它換成 ×1.3 傷害。
+      // 上游把近身戰、過熱這類「必定發動的自身能力下降」也記成 effect_chance = 100，
+      // 但強行不加成那一類，所以 100 不算。真的是 100% 卻吃強行的少數招
+      // （偷襲、熱帶踢）由 scripts/seed/move-flags-manual.mjs 補。
+      ...(secondaryChance > 0 && secondaryChance < 100 ? { hasSecondary: true } : {}),
       // 威力不固定的招（地球上投、踢倒、重磅衝撞、電球…）上游的 power 是空的。
       // 這種招算不出數字，標 unverified 讓 UI 顯示「威力不固定」而不是算出假的 0。
       ...(category !== 'status' && num(m.power) === null ? { unverified: true } : {}),
@@ -257,6 +283,33 @@ async function main() {
       },
     }));
   console.log(`[ability] ${abilityList.length} 個`);
+
+  // ---- 道具名稱 -----------------------------------------------------------
+  // 只抓名字。道具的價值幾乎全在 effects 上，而 effects 是判斷不是事實，
+  // 所以效果一律由 scripts/seed/ 的人工表提供，這裡不碰。
+  const itemZh = namesByLang(itemNames, 'item_id', LANG.zhHant);
+  const itemEn = namesByLang(itemNames, 'item_id', LANG.en);
+  // 上游有重複列（roseli-berry 出現兩次，其中一列沒有任何譯名），
+  // 直接後寫前會把有中文名的那列蓋掉。所以有中文名的優先。
+  const itemById = new Map();
+  for (const r of itemRows) {
+    const id = toId(r.identifier);
+    const zh = itemZh.get(r.id);
+    const prev = itemById.get(id);
+    if (prev && !zh) continue;
+    itemById.set(id, {
+      id,
+      name: {
+        zhHant: zh ?? itemEn.get(r.id) ?? prettify(r.identifier),
+        en: itemEn.get(r.id) ?? prettify(r.identifier),
+      },
+    });
+  }
+  const itemList = [...itemById.values()];
+  if (itemList.length !== itemRows.length) {
+    console.log(`[item] 上游有 ${itemRows.length - itemList.length} 列重複道具，保留有譯名的那列`);
+  }
+  console.log(`[item] ${itemList.length} 個道具名稱`);
 
   // ---- 招式學習表 ----------------------------------------------------------
   const learnsets = {};
@@ -312,6 +365,7 @@ async function main() {
     pokemon,
     moves: moveList,
     abilities: abilityList,
+    items: itemList,
     learnsets,
   };
   writeFileSync(OUT, JSON.stringify(out), 'utf8');

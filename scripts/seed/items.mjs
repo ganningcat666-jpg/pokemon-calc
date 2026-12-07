@@ -43,7 +43,7 @@ export const items = [
   { id: 'mysticwater', name: { zhHant: '神秘水滴', en: 'Mystic Water' }, aliases: ['水滴'],
     effects: [{ type: 'typeMultiplier', moveType: 'water', value: 1.2 }], platforms: ['sv', 'champions'] },
 
-  { id: 'nevermeltice', name: { zhHant: '神奇瓷片', en: 'Never-Melt Ice' }, aliases: ['瓷片'],
+  { id: 'nevermeltice', name: { zhHant: '不融冰', en: 'Never-Melt Ice' }, aliases: [],
     effects: [{ type: 'typeMultiplier', moveType: 'ice', value: 1.2 }], platforms: ['sv', 'champions'] },
 
   { id: 'blackbelt', name: { zhHant: '黑帶', en: 'Black Belt' }, aliases: [],

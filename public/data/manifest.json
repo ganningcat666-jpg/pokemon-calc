@@ -1,14 +1,12 @@
 {
   "schemaVersion": 2,
-  "dataVersion": "2026.12.08-5",
-  "generatedAt": "2026-12-07T16:46:24.781Z",
+  "dataVersion": "2026.12.08-9",
+  "generatedAt": "2026-12-07T17:33:47.168Z",
   "defaultRegulation": "champions-reg-m-b",
   "shared": "shared.json",
   "aliases": "aliases.json",
   "zhuyin": "zhuyin.json",
-  "changelog": [
-    "champions-reg-m-b/abilities：+1 -0"
-  ],
+  "changelog": [],
   "regulations": [
     {
       "id": "champions-reg-m-b",

@@ -6,6 +6,12 @@ export type TypeKey =
   | 'fighting' | 'poison' | 'ground' | 'flying' | 'psychic'
   | 'bug' | 'rock' | 'ghost' | 'dragon' | 'dark' | 'steel' | 'fairy';
 
+/**
+ * 太晶屬性。星晶（stellar）不是一般屬性：
+ * 它不會換掉防禦屬性，也不在相剋表裡，所以得跟 TypeKey 分開。
+ */
+export type TeraType = TypeKey | 'stellar';
+
 export type Platform = 'sv' | 'champions';
 export type MoveCategory = 'physical' | 'special' | 'status';
 export type Weather = 'none' | 'sun' | 'rain' | 'sand' | 'snow';
@@ -45,6 +51,10 @@ export interface Move extends Named {
   priority: number;
   target: string;
   effects: Effect[];
+  /** 招式旗標（接觸、拳、音、脈衝…）。硬爪、鐵拳這類特性靠它判斷。 */
+  flags?: string[];
+  /** 有發動機率的附加效果：強行會把它換成 ×1.3 傷害。 */
+  hasSecondary?: boolean;
   /** 官方數值尚未確認，或威力本來就不固定：不要算出假數字。 */
   unverified?: boolean;
   /** 附加效果已用效果原語建模。沒有這個旗標代表威力／命中正確，但附加效果未建模。 */
@@ -53,6 +63,10 @@ export interface Move extends Named {
 
 export interface Item extends Named {
   effects: Effect[];
+  /** 打不落（超級石、面具、朽劑朽盾）：拍落的 ×1.5 不算。 */
+  unknockable?: boolean;
+  /** 只對這幾隻有效（面具只對厄鬼槪）；其他人拿著算成沒效果。 */
+  requiresHolder?: string[];
 }
 
 export interface Ability extends Named {
@@ -90,7 +104,15 @@ export interface Mechanics {
   ivs: { enabled: boolean; min: number; max: number; default: number };
   natureLabel: string;
   natureMultiplier: { up: number; down: number };
-  tera: { enabled: boolean; stabWithOriginalType: number; stabNewType: number };
+  tera: {
+    enabled: boolean;
+    stabWithOriginalType: number;
+    stabNewType: number;
+    adaptabilityStabWithOriginalType: number;
+    stellarOriginalType: number;
+    stellarAdaptabilityOriginalType: number;
+    stellarOtherTypes: number;
+  };
   status: {
     paralysis: { speedMultiplier: number; fullParalysisChance: number };
     sleep: { maxTurns: number };

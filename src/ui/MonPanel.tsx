@@ -1,6 +1,6 @@
 import type { Dex } from '../data/dex';
 import type { ResolvedAliases } from '../data/aliasIndex';
-import type { StatKey, Status, TypeKey } from '../data/types';
+import type { StatKey, Status, TeraType, TypeKey } from '../data/types';
 import type { SearchContext } from '../search/fuzzy';
 import { AliasEditor } from './AliasEditor';
 import type { SideBuild } from '../engine/damage';
@@ -228,11 +228,13 @@ export function MonPanel({ title, role, dex, ctx, build, onChange, extraAliases,
               太晶屬性
               <select
                 value={build.teraType ?? ''}
-                onChange={(e) => patch({ teraType: (e.target.value || null) as TypeKey | null })}
+                onChange={(e) => patch({ teraType: (e.target.value || null) as TeraType | null })}
               >
                 {Object.entries(dex.data.typeNames).map(([id, name]) => (
                   <option key={id} value={id}>{name}</option>
                 ))}
+                {/* 星晶不在相剋表裡：它不換防禦屬性，只加攻擊面的倍率 */}
+                <option value="stellar">星晶</option>
               </select>
             </label>
           )}

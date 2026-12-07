@@ -22,8 +22,8 @@ export const moveEffects = {
   // ── 1. 條件加成招 ──────────────────────────────────────────────
 
   // 拍落：守方持有可打落的道具時 ×1.5。
-  // 注意：超級石、Z 純晶、固定道具打不落，也就不吃這個加成；
-  // 目前的道具表裡沒有這類道具，之後加的話要在道具上標 unknockable。
+  // 超級石、面具、朽劑朽盾打不落，也就不吃這個加成；
+  // 那些道具在 item-effects.mjs 裡標了 unknockable，引擎會讀。
   knockoff: [
     { type: 'powerMultiplierIf', condition: 'targetHasItem', value: 1.5, label: '守方有道具' },
     { type: 'contact' },
@@ -145,14 +145,3 @@ export const moveEffects = {
   tripleaxel: [{ type: 'multiHit', powerPerHit: [20, 40, 60] }, { type: 'contact' }],
   triplekick: [{ type: 'multiHit', powerPerHit: [10, 20, 30] }, { type: 'contact' }],
 };
-
-/** 這一批新增的道具（上游不產生道具，道具永遠手寫）。 */
-export const extraItems = [
-  {
-    id: 'loadeddice',
-    name: { zhHant: '機靈骰子', en: 'Loaded Dice' },
-    aliases: ['骰子', 'dice'],
-    effects: [{ type: 'multiHitMinimum', value: 4 }],
-    platforms: ['sv'],
-  },
-];

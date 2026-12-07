@@ -23,7 +23,7 @@ export const abilities = [
     effects: [{ type: 'setsTerrain', terrain: 'grassy' }] },
 
   { id: 'intimidate', name: { zhHant: '威嚇', en: 'Intimidate' },
-    effects: [{ type: 'onEntryFoeStatDrop', stat: 'atk', stages: 1, cosmetic: true }] },
+    effects: [{ type: 'onEntryFoeStatDrop', stat: 'atk', stages: 1 }] },
 
   { id: 'protosynthesis', name: { zhHant: '古代活性', en: 'Protosynthesis' },
     effects: [{ type: 'paradoxBoost', trigger: 'sun', normal: 1.3, speed: 1.5 }] },
@@ -32,8 +32,8 @@ export const abilities = [
 
   { id: 'multiscale', name: { zhHant: '多重鱗片', en: 'Multiscale' },
     effects: [{ type: 'damageTakenMultiplier', value: 0.5, requiresFullHp: true }] },
-  { id: 'prismarmor', name: { zhHant: '棱鏡裝甲', en: 'Prism Armor' },
-    effects: [{ type: 'damageTakenMultiplier', value: 0.75, onlySuperEffective: true }] },
+  { id: 'prismarmor', name: { zhHant: '稜鏡裝甲', en: 'Prism Armor' },
+    effects: [{ type: 'damageTakenMultiplier', value: 0.75, onlySuperEffective: true, unignorable: true }] },
 
   { id: 'flashfire', name: { zhHant: '引火', en: 'Flash Fire' },
     effects: [{ type: 'typeImmunity', moveType: 'fire' }] },
@@ -73,4 +73,78 @@ export const abilities = [
 
   // 連續攻擊：2～5 下的招必定打滿 5 下（和機靈骰子同一個原語，只是下限不同）
   { id: 'skilllink', name: { zhHant: '連續攻擊', en: 'Skill Link' }, effects: [{ type: 'multiHitMinimum', value: 5 }] },
+
+  // ── 能力倍率 ────────────────────────────────────────────────────
+  // 大力士／瑜伽之力是攻擊 ×2，毛皮大衣是防禦 ×2。
+  // 冰鱗粉實際上是「特殊招傷害減半」，但和特防 ×2 等價，用現有原語就夠。
+  { id: 'hugepower', name: { zhHant: '大力士', en: 'Huge Power' },
+    effects: [{ type: 'statMultiplier', stat: 'atk', value: 2 }] },
+  { id: 'purepower', name: { zhHant: '瑜伽之力', en: 'Pure Power' },
+    effects: [{ type: 'statMultiplier', stat: 'atk', value: 2 }] },
+  { id: 'furcoat', name: { zhHant: '毛皮大衣', en: 'Fur Coat' },
+    effects: [{ type: 'statMultiplier', stat: 'def', value: 2 }] },
+  { id: 'icescales', name: { zhHant: '冰鱗粉', en: 'Ice Scales' },
+    effects: [{ type: 'statMultiplier', stat: 'spd', value: 2 }] },
+
+  // ── 招式加成 ────────────────────────────────────────────────────
+  // 這幾個都算在「基礎威力」那一段，引擎用 4096 倍率鏈一次套用。
+  { id: 'technician', name: { zhHant: '技術高手', en: 'Technician' },
+    effects: [{ type: 'lowPowerMultiplier', maxPower: 60, value: 1.5 }] },
+  { id: 'adaptability', name: { zhHant: '適應力', en: 'Adaptability' },
+    effects: [{ type: 'adaptability' }] },
+  { id: 'toughclaws', name: { zhHant: '硬爪', en: 'Tough Claws' },
+    effects: [{ type: 'moveFlagMultiplier', flag: 'contact', value: 1.3 }] },
+  // 強行：有「發動機率」的附加效果換成威力 ×1.3，附加效果本身不再發動。
+  { id: 'sheerforce', name: { zhHant: '強行', en: 'Sheer Force' },
+    effects: [{ type: 'secondaryEffectMultiplier', value: 1.3 }] },
+  // 鋒銳吃的 slicing 旗標上游沒有，由 scripts/seed/move-flags-manual.mjs 補。
+  { id: 'sharpness', name: { zhHant: '鋒銳', en: 'Sharpness' },
+    effects: [{ type: 'moveFlagMultiplier', flag: 'slicing', value: 1.5 }] },
+  // 龐克搖滾：打出去的聲音招 ×1.3，挨到的聲音招減半。
+  { id: 'punkrock', name: { zhHant: '龐克搖滾', en: 'Punk Rock' },
+    effects: [
+      { type: 'moveFlagMultiplier', flag: 'sound', value: 1.3 },
+      { type: 'moveFlagDamageTakenMultiplier', flag: 'sound', value: 0.5 },
+    ] },
+  { id: 'ironfist', name: { zhHant: '鐵拳', en: 'Iron Fist' },
+    effects: [{ type: 'moveFlagMultiplier', flag: 'punch', value: 1.2 }] },
+  { id: 'megalauncher', name: { zhHant: '超級發射器', en: 'Mega Launcher' },
+    effects: [{ type: 'moveFlagMultiplier', flag: 'pulse', value: 1.5 }] },
+  { id: 'strongjaw', name: { zhHant: '強壯之顎', en: 'Strong Jaw' },
+    effects: [{ type: 'moveFlagMultiplier', flag: 'bite', value: 1.5 }] },
+
+  // ── 減傷 ────────────────────────────────────────────────────────
+  // 幻影防守和多重鱗片效果一樣，但它是破格無視不了的那一掛。
+  { id: 'shadowshield', name: { zhHant: '幻影防守', en: 'Shadow Shield' },
+    effects: [{ type: 'damageTakenMultiplier', value: 0.5, requiresFullHp: true, unignorable: true }] },
+  // 厚脂肪／耐熱砍的是對方的攻擊實數值，不是最後的傷害倍率。
+  { id: 'thickfat', name: { zhHant: '厚脂肪', en: 'Thick Fat' },
+    effects: [{ type: 'foeTypeAttackMultiplier', moveTypes: ['fire', 'ice'], value: 0.5 }] },
+  { id: 'heatproof', name: { zhHant: '耐熱', en: 'Heatproof' },
+    effects: [{ type: 'foeTypeAttackMultiplier', moveTypes: ['fire'], value: 0.5 }] },
+  { id: 'solidrock', name: { zhHant: '堅硬岩石', en: 'Solid Rock' },
+    effects: [{ type: 'damageTakenMultiplier', value: 0.75, onlySuperEffective: true }] },
+  { id: 'filter', name: { zhHant: '過濾', en: 'Filter' },
+    effects: [{ type: 'damageTakenMultiplier', value: 0.75, onlySuperEffective: true }] },
+
+  // ── 破格 ────────────────────────────────────────────────────────
+  // 出招時無視守方特性。四災、幻影防守、稜鏡裝甲標了 unignorable，破格擋不掉。
+  { id: 'moldbreaker', name: { zhHant: '破格', en: 'Mold Breaker' },
+    effects: [{ type: 'moldBreaker' }] },
+  { id: 'turboblaze', name: { zhHant: '渦輪火焰', en: 'Turboblaze' },
+    effects: [{ type: 'moldBreaker' }] },
+  { id: 'teravolt', name: { zhHant: '兆級電壓', en: 'Teravolt' },
+    effects: [{ type: 'moldBreaker' }] },
+
+  // ── 四災 ────────────────────────────────────────────────────────
+  // 降的是「場上其他所有寶可夢」的某一項能力，所以用 foeStatMultiplier：
+  // 掛在持有者身上，作用在對面。四災彼此可以疊，也不受破格影響。
+  { id: 'swordofruin', name: { zhHant: '災禍之劍', en: 'Sword of Ruin' },
+    effects: [{ type: 'foeStatMultiplier', stat: 'def', value: 0.75, unignorable: true }] },
+  { id: 'beadsofruin', name: { zhHant: '災禍之玉', en: 'Beads of Ruin' },
+    effects: [{ type: 'foeStatMultiplier', stat: 'spd', value: 0.75, unignorable: true }] },
+  { id: 'vesselofruin', name: { zhHant: '災禍之鼎', en: 'Vessel of Ruin' },
+    effects: [{ type: 'foeStatMultiplier', stat: 'spa', value: 0.75, unignorable: true }] },
+  { id: 'tabletsofruin', name: { zhHant: '災禍之簡', en: 'Tablets of Ruin' },
+    effects: [{ type: 'foeStatMultiplier', stat: 'atk', value: 0.75, unignorable: true }] },
 ];

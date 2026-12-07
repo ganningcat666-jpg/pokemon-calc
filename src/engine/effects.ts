@@ -30,7 +30,21 @@ export const IMPLEMENTED_EFFECTS = new Set<string>([
   'pinchTypeMultiplier',     // { moveType, value, threshold } 瀕死加成（猛火等）
   'superEffectiveMultiplier',// { value }                 效果絕佳時加成（達人帶）
   'damageTakenMultiplier',   // { value, requiresFullHp?, onlySuperEffective? } 守方減傷
+  'typeDamageTakenMultiplier',// { moveTypes, value, onlySuperEffective? } 半減果
+  'moveFlagDamageTakenMultiplier',// { flag, value }      龐克搖滾挨聲音招減半
   'typeImmunity',            // { moveType }              屬性免疫（引火）
+
+  // 影響「對方」能力值的效果（掋在持有者身上，作用在對面）
+  'foeStatMultiplier',       // { stat, value, unignorable? }  四災（災禍之劍、之玉、之鼎、之簡）
+  'foeTypeAttackMultiplier', // { moveTypes, value }      厚脂肪、耐熱
+  'onEntryFoeStatDrop',      // { stat, stages }          威嚇
+
+  // 特性對招式的加成（都算在「基礎威力」那一段）
+  'moveFlagMultiplier',      // { flag, value }           硬爪、鐵拳、龐克搖滾、超級發射器、銳銳、強顎
+  'lowPowerMultiplier',      // { maxPower, value }       技術高手
+  'secondaryEffectMultiplier',// { value }                強行
+  'adaptability',            // 適應力（本系加成拉高）
+  'moldBreaker',             // 破格：無視守方特性
 
   // 招式機制類
   'useDefenseAsAttack',      // 撲擊：用自身防禦當攻擊
@@ -84,6 +98,11 @@ export const POWER_CONDITIONS = new Set<string>([
   'attackerNoItem',   // 攻方沒有道具 —— 雜技
   'targetHasItem',    // 守方有道具 —— 拍落
   'attackerWasHit',   // 攻方本回合已被攻擊 —— 報復、雪崩
+]);
+
+/** moveFlagMultiplier 看得懂的旗標。上游沒有 slicing，由人工表補。 */
+export const MOVE_FLAGS = new Set<string>([
+  'contact', 'punch', 'sound', 'pulse', 'bite', 'ballistics', 'slicing',
 ]);
 
 export interface EffectWarning {
