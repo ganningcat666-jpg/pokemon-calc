@@ -195,6 +195,10 @@ async function main() {
     const entry = {
       id: toId(identifier),
       dex: speciesDexById.get(speciesId) ?? null,
+      // 超級進化型態。identifier 會有獨立的 mega 區段（charizard-mega-x、absol-mega-z、
+      // tatsugiri-curly-mega）。不能只看字串裡有沒有 "mega"，
+      // 否則大竺葵（meganium）和巨鉗蜻蜓（yanmega）會被誤判。
+      ...(row.identifier.split('-').includes('mega') ? { mega: true } : {}),
       name: { zhHant: zhSpecies ?? enSpecies, en: enSpecies },
       types: t,
       base: {

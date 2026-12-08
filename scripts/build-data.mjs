@@ -28,6 +28,7 @@ import { manualAliases } from './seed/aliases-manual.mjs';
 import { moveEffects } from './seed/move-effects.mjs';
 import { itemExtras } from './seed/item-effects.mjs';
 import { manualMoveFlags, sheerForceExtra } from './seed/move-flags-manual.mjs';
+import { championsRoster } from './seed/champions-roster.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = join(__dirname, '..', 'public', 'data');
@@ -45,11 +46,17 @@ const DIFF_GUARD_RATIO = 0.25;
  */
 const REGULATIONS = [
   {
-    id: 'champions-reg-m-b',
+    id: 'champions-reg-m-d',
     platform: 'champions',
-    name: 'Champions 賽制 M-B',
-    startsAt: '2026-06-17',
-    endsAt: '2026-09-02',
+    name: 'Champions 賽制 M-D',
+    // Champions 也吃全圖鑑的種族值／招式／特性（都是 PokéAPI 的事實），
+    // 但可用的寶可夢由賽制自己的 roster 決定。
+    fullDex: true,
+    roster: championsRoster,
+    startsAt: championsRoster.startsAt,
+    endsAt: championsRoster.endsAt,
+    // 太晶在 Champions 仍未實裝；超級進化是這個遊戲的招牌。
+    // 來源沒提 Dynamax 與 Z 招式，當成沒有。
     gimmicks: { mega: true, tera: false, dynamax: false, zmove: false },
     bans: [],
   },
@@ -219,6 +226,8 @@ function buildFullDex() {
       types: p.types,
       base: p.base,
       abilities: p.abilities,
+      ...(p.dex != null ? { dex: p.dex } : {}),
+      ...(p.mega ? { mega: true } : {}),
       ...(p.weight ? { weight: p.weight } : {}),
       // 沒進 SV 的（過去世代、超級進化…）仍然留著讓人算，但標出來
       ...(p.svLegal === false ? { svLegal: false } : {}),
@@ -314,8 +323,62 @@ function buildFullDex() {
   return { pokemon: outPokemon, moves: outMoves, abilities: outAbilities, learnsets, itemNames: gen.items ?? [] };
 }
 
+/**
+ * 把賽制的 roster 展開成「這個賽制可以用的 id 集合」。
+ *
+ * roster 列的是基礎型態。超級進化另外處理：賽制說明只寫「前一賽制的全部超級進化
+ * 都可用，再加 4 個新的」，沒有逐一列出的來源，所以改成「roster species 的
+ * 超級進化型態一律收」，由上游決定有哪些（PokéAPI 已經收錄 Champions 時代的超級進化）。
+ *
+ * roster 裡有對不到的 id 就直接讓管線失敗 —— 悄悄少幾隻比整個壞掉更難發現。
+ */
+function resolveRoster(roster, fullDex) {
+  const byId = new Map(fullDex.pokemon.map((p) => [p.id, p]));
+  const missing = roster.ids.filter((id) => !byId.has(id));
+  if (missing.length > 0) {
+    throw new Error(`roster ${roster.regulation} 有 ${missing.length} 個對不到的 id：${missing.join(', ')}`);
+  }
+
+  const allow = new Set(roster.ids);
+  let megas = 0;
+  if (roster.includeMegaForms) {
+    const dexes = new Set(roster.ids.map((id) => byId.get(id).dex));
+    for (const p of fullDex.pokemon) {
+      if (p.mega && p.dex != null && dexes.has(p.dex) && !allow.has(p.id)) {
+        allow.add(p.id);
+        megas++;
+      }
+    }
+  }
+  console.log(`[roster] ${roster.regulation}：${roster.ids.length} 筆基礎型態 + ${megas} 個超級進化 = ${allow.size}`);
+  return allow;
+}
+
 const byPlatform = (list, platform) =>
   list.filter((e) => !e.platforms || e.platforms.includes(platform));
+
+const dropSvLegal = (p) => {
+  const { svLegal, ...rest } = p;
+  void svLegal;
+  return rest;
+};
+
+/**
+ * 人工招式表裡有、上游沒有的招（Champions 限定招）也要留著。
+ * 上游的招式對兩個平台都通用 —— 招式的威力與屬性不會因為換遊戲就變。
+ * 但 Champions 沒有學習表，所以「這隻學不學得會」目前不會擋。
+ */
+function mergeSeedMoves(fullMoves, platform) {
+  const known = new Set(fullMoves.map((m) => m.id));
+  const extra = byPlatform(moves, platform)
+    .filter((m) => !known.has(m.id))
+    .map((m) => {
+      const { platforms, ...rest } = m;
+      void platforms;
+      return { ...rest, effectsModelled: true };
+    });
+  return extra.length > 0 ? [...fullMoves, ...extra] : fullMoves;
+}
 
 /** 產生一個 regulation 的自包含快照。 */
 function buildRegulation(reg, fullDex, allItems) {
@@ -336,6 +399,7 @@ function buildRegulation(reg, fullDex, allItems) {
   // 吃全圖鑑的賽制用上游資料；其餘（Champions）維持人工名單，
   // 因為 Champions 的 roster 與招式池是賽制限定的，上游拿不到。
   const useFull = reg.fullDex && fullDex;
+  const allowed = useFull && reg.roster ? resolveRoster(reg.roster, fullDex) : null;
 
   const snap = {
     id: reg.id,
@@ -349,10 +413,13 @@ function buildRegulation(reg, fullDex, allItems) {
     typeChart,
     typeNames,
     pokemon: useFull
-      ? fullDex.pokemon.filter((p) => !reg.bans.includes(p.id))
+      ? fullDex.pokemon
+          .filter((p) => (allowed ? allowed.has(p.id) : true) && !reg.bans.includes(p.id))
+          // svLegal 是本傳的概念，放進 Champions 快照只會誤導
+          .map((p) => (reg.platform === 'champions' ? dropSvLegal(p) : p))
       : byPlatform(pokedex, reg.platform).filter((p) => !reg.bans.includes(p.id)).map(strip),
     moves: useFull
-      ? fullDex.moves
+      ? mergeSeedMoves(fullDex.moves, reg.platform)
       : byPlatform(moves, reg.platform).map(strip).map((m) =>
           moveEffects[m.id] ? { ...m, effects: moveEffects[m.id] } : m
         ),
@@ -360,8 +427,10 @@ function buildRegulation(reg, fullDex, allItems) {
     abilities: useFull ? fullDex.abilities : abilities.map(strip),
   };
 
-  // 學習表只有全圖鑑賽制有。人工名單的招式池太小，全部可選反而比較好用。
-  if (useFull) snap.learnsets = fullDex.learnsets;
+  // 學習表來自 PokéAPI 的 scarlet-violet version group，只對本傳成立。
+  // Champions 的招式池是賽制限定的，上游沒有 —— 硬把本傳的學習表套上去，
+  // UI 會寫「只列學得會的 N」，等於宣稱一個我們證明不了的合法性，所以不給。
+  if (useFull && reg.platform === 'sv') snap.learnsets = fullDex.learnsets;
 
   return snap;
 }

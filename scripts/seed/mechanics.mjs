@@ -76,11 +76,39 @@ const sharedMechanics = {
     sand: {},
     snow: {},
   },
+  /**
+   * 天氣給「某個屬性的寶可夢」的防禦加成。
+   * 沙暴讓岩石屬性特防 ×1.5；第九世代的雪讓冰屬性防禦 ×1.5（冰雹已經不存在）。
+   * 算在能力值那一段，不是最終傷害倍率。
+   */
+  weatherDefenseBoosts: {
+    sand: { speciesType: 'rock', stat: 'spd', value: 1.5 },
+    snow: { speciesType: 'ice', stat: 'def', value: 1.5 },
+  },
+  /**
+   * 天氣殘傷。第九世代只有沙暴會扣血，雪不會。
+   * 岩石／地面／鋼不受沙暴傷害。
+   */
+  weatherResidual: {
+    sand: { fraction: 1 / 16, immuneTypes: ['rock', 'ground', 'steel'] },
+  },
   terrainMultipliers: {
     electric: { electric: 1.3 },
     grassy: { grass: 1.3 },
     psychic: { psychic: 1.3 },
     misty: { dragon: 0.5 },
+  },
+  /**
+   * 場地只對「接地」的寶可夢生效 —— 飛行屬性、漂浮、氣球都不算接地。
+   *   attacker: 威力加成看「攻方」接不接地（電氣／青草／精神場地）
+   *   defender: 減傷看「守方」接不接地（薄霧場地的龍招減半）
+   * 哪一邊看哪一邊寫在 terrainSide 裡，免得引擎自己猜。
+   */
+  terrainGroundedOnly: true,
+  terrainSide: { electric: 'attacker', grassy: 'attacker', psychic: 'attacker', misty: 'defender' },
+  /** 青草場地每回合回復接地寶可夢最大 HP 的 1/16。 */
+  terrainResidual: {
+    grassy: { heal: 1 / 16 },
   },
   screens: { reflect: 0.5, lightScreen: 0.5, doublesValue: 2732 / 4096 },
   weatherTurns: 5,

@@ -147,4 +147,56 @@ export const abilities = [
     effects: [{ type: 'foeStatMultiplier', stat: 'spa', value: 0.75, unignorable: true }] },
   { id: 'tabletsofruin', name: { zhHant: '災禍之簡', en: 'Tablets of Ruin' },
     effects: [{ type: 'foeStatMultiplier', stat: 'atk', value: 0.75, unignorable: true }] },
+
+  // ── 天氣與場地 ──────────────────────────────────────────────────
+  // 飄浮：地面招無效，而且不接地（所以場地對它也沒用）。
+  { id: 'levitate', name: { zhHant: '飄浮', en: 'Levitate' },
+    effects: [{ type: 'typeImmunity', moveType: 'ground' }, { type: 'ungrounded' }] },
+
+  // 無關天氣／氣閘：場上的天氣效果整個消失（兩邊都算）。
+  { id: 'cloudnine', name: { zhHant: '無關天氣', en: 'Cloud Nine' },
+    effects: [{ type: 'ignoresWeather' }] },
+  { id: 'airlock', name: { zhHant: '氣閘', en: 'Air Lock' },
+    effects: [{ type: 'ignoresWeather' }] },
+
+  // 場地製造者（青草與精神場地原本就有）
+  { id: 'electricsurge', name: { zhHant: '電氣製造者', en: 'Electric Surge' },
+    effects: [{ type: 'setsTerrain', terrain: 'electric' }] },
+  { id: 'mistysurge', name: { zhHant: '薄霧製造者', en: 'Misty Surge' },
+    effects: [{ type: 'setsTerrain', terrain: 'misty' }] },
+
+  // 不吃天氣殘傷的那一票。沙之力、撥沙之類還有別的效果，這裡只建模免疫的部分。
+  { id: 'sandveil', name: { zhHant: '沙隱', en: 'Sand Veil' },
+    effects: [{ type: 'weatherResidualImmune' }] },
+  { id: 'sandforce', name: { zhHant: '沙之力', en: 'Sand Force' },
+    effects: [{ type: 'weatherResidualImmune' }] },
+  { id: 'sandrush', name: { zhHant: '撥沙', en: 'Sand Rush' },
+    effects: [{ type: 'weatherResidualImmune' }] },
+  { id: 'snowcloak', name: { zhHant: '雪隱', en: 'Snow Cloak' },
+    effects: [{ type: 'weatherResidualImmune' }] },
+  { id: 'magicguard', name: { zhHant: '魔法防守', en: 'Magic Guard' },
+    effects: [{ type: 'weatherResidualImmune' }] },
+  { id: 'overcoat', name: { zhHant: '防塵', en: 'Overcoat' },
+    effects: [{ type: 'weatherResidualImmune' }] },
+
+  // 乾燥皮膚：水招無效、火招多吃 25%；日照下每回合扣 1/8、下雨回 1/8。
+  { id: 'dryskin', name: { zhHant: '乾燥皮膚', en: 'Dry Skin' },
+    effects: [
+      { type: 'typeImmunity', moveType: 'water' },
+      { type: 'typeDamageTakenMultiplier', moveTypes: ['fire'], value: 1.25, label: '乾燥皮膚' },
+      { type: 'endOfTurnDamage', fraction: 1 / 8, weather: 'sun' },
+      { type: 'endOfTurnHeal', fraction: 1 / 8, weather: 'rain' },
+    ] },
+
+  // 常見的屬性吸收特性（傷害上就是免疫）
+  { id: 'voltabsorb', name: { zhHant: '蓄電', en: 'Volt Absorb' },
+    effects: [{ type: 'typeImmunity', moveType: 'electric' }] },
+  { id: 'lightningrod', name: { zhHant: '避雷針', en: 'Lightning Rod' },
+    effects: [{ type: 'typeImmunity', moveType: 'electric' }] },
+  { id: 'waterabsorb', name: { zhHant: '儲水', en: 'Water Absorb' },
+    effects: [{ type: 'typeImmunity', moveType: 'water' }] },
+  { id: 'stormdrain', name: { zhHant: '引水', en: 'Storm Drain' },
+    effects: [{ type: 'typeImmunity', moveType: 'water' }] },
+  { id: 'sapsipper', name: { zhHant: '食草', en: 'Sap Sipper' },
+    effects: [{ type: 'typeImmunity', moveType: 'grass' }] },
 ];

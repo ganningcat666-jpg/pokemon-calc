@@ -144,4 +144,33 @@ export const moveEffects = {
   // 所以要用 powerPerHit 明寫三下各自的威力。
   tripleaxel: [{ type: 'multiHit', powerPerHit: [20, 40, 60] }, { type: 'contact' }],
   triplekick: [{ type: 'multiHit', powerPerHit: [10, 20, 30] }, { type: 'contact' }],
+
+  // ── 5. 天氣與場地 ──────────────────────────────────────────────
+
+  // 青草場地讓地面招對「接地的」目標只剩一半。只有這三招吃這條規則。
+  earthquake: [{ type: 'weakenedByTerrain', terrain: 'grassy', value: 0.5 }],
+  bulldoze: [{ type: 'weakenedByTerrain', terrain: 'grassy', value: 0.5 }],
+  magnitude: [{ type: 'weakenedByTerrain', terrain: 'grassy', value: 0.5 }],
+
+  // 日光束／日光刃：大晴天不用蓄力，但在雨、沙、雪裡威力減半。
+  solarbeam: [{ type: 'powerMultiplierInWeather', weathers: ['rain', 'sand', 'snow'], value: 0.5 }],
+  solarblade: [
+    { type: 'powerMultiplierInWeather', weathers: ['rain', 'sand', 'snow'], value: 0.5 },
+    { type: 'contact' },
+  ],
+
+  // 水蒸氣：水招在大晴天本來要砍半，它反而 ×1.5。
+  hydrosteam: [{ type: 'overridesWeatherMultiplier', weather: 'sun', value: 1.5 }],
+
+  // 場地加成招。廣域戰力與精神劍只看攻方接不接地；
+  // 電力上升還要求目標也接地（打空中的目標沒有加成）。
+  expandingforce: [{ type: 'powerMultiplierInTerrain', terrain: 'psychic', value: 1.5 }],
+  psyblade: [
+    { type: 'powerMultiplierInTerrain', terrain: 'electric', value: 1.5 },
+    { type: 'contact' },
+  ],
+  risingvoltage: [
+    { type: 'powerMultiplierInTerrain', terrain: 'electric', value: 2, requiresTargetGrounded: true },
+  ],
+  mistyexplosion: [{ type: 'powerMultiplierInTerrain', terrain: 'misty', value: 1.5 }],
 };

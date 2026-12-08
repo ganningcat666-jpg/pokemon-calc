@@ -98,6 +98,11 @@ function chainMods(mods: number[]): number {
 
 const applyMod = (value: number, mod: number): number => pokeRound((value * mod) / MOD_SCALE);
 
+/** 場地的中文說法，用在計算說明裡。 */
+const TERRAIN_LABEL: Record<string, string> = {
+  electric: '電氣場地', grassy: '青草場地', psychic: '精神場地', misty: '薄霧場地',
+};
+
 /** 招式旗標的中文說法，用在計算說明裡。 */
 const FLAG_LABEL: Record<string, string> = {
   contact: '接觸', punch: '拳', sound: '聲音', pulse: '波動',
@@ -116,6 +121,16 @@ function moveHasFlag(move: Move, flag: string): boolean {
 }
 
 const clampStage = (n: number): number => Math.max(-6, Math.min(6, n));
+
+/**
+ * 接地判斷。場地只對接地的寶可夢生效。
+ * 飛行屬性不接地；漂浮、氣球用 ungrounded 原語表示。
+ * 用的是「太晶之後的屬性」—— 太晶成飛行會變成不接地，從飛行太晶成別的會變成接地。
+ */
+function isGrounded(types: TypeKey[], effects: Effect[]): boolean {
+  if (types.includes('flying')) return false;
+  return !hasEffect(effects, 'ungrounded');
+}
 
 function emptyResult(reason: string, warnings: EffectWarning[] = []): DamageResult {
   return {
@@ -405,19 +420,35 @@ export function calculate({ dex, attacker, defender, moveId, field }: CalcInput)
   );
   const defenderHp = defStats.hp;
 
+  // --- 天氣與場地的前置判斷 ---
+  // 雲之障壁／氣象：場上的天氣當成不存在。兩邊任一隻有就生效。
+  const weatherOff =
+    hasEffect(atkSide.effects, 'ignoresWeather') || hasEffect(defSideRaw.effects, 'ignoresWeather');
+  const efField: FieldState = weatherOff ? { ...field, weather: 'none' } : field;
+  if (weatherOff && field.weather !== 'none') notes.push('場上的特性讓天氣效果消失。');
+
+  const atkTypes = effectiveTypes(atkSpecies, attacker, mech);
+  const defTypes = effectiveTypes(defSpecies, defender, mech);
+  const atkGrounded = isGrounded(atkTypes, atkSide.effects);
+  const defGrounded = isGrounded(defTypes, defSideRaw.effects);
+
   // 殘傷：影響 KO 機率，先算好帶出去
   // 殘傷用未經破格過濾的效果：破格只在出招那一瞬間無視特性，
   // 不會讓對方的再生力或剩飯失效。
-  const residual = computeResidual(atkSide.effects, defSideRaw.effects, defenderHp, field);
+  const residual = computeResidual({
+    atkEffects: atkSide.effects, defEffects: defSideRaw.effects,
+    defenderHp, field: efField, mech, atkTypes, defTypes, atkGrounded, defGrounded,
+  });
 
   if (move.category === 'status') {
     const r = emptyResult('變化招，無直接傷害。', warnings);
     r.defenderHp = defenderHp;
+    r.attackerResidual = residual.attacker;
+    r.defenderResidual = residual.defender;
     return r;
   }
 
   // --- 屬性相剋 ---
-  const defTypes = effectiveTypes(defSpecies, defender, mech);
   const effectiveness = typeEffectiveness(dex, move.type, defTypes);
 
   const immunity = defSide.effects.find(
@@ -534,7 +565,7 @@ export function calculate({ dex, attacker, defender, moveId, field }: CalcInput)
     attackStat = applyStatEffects(
       attackStat, 'atk',
       [...defSide.effects, ...foeStatMods(atkSide.effects, 'atk', move.type)],
-      defender, field, defSpecies
+      defender, efField, defSpecies
     );
   } else {
     const own = clampStage(attacker.boosts[atkKey] + intimidateDelta);
@@ -544,7 +575,7 @@ export function calculate({ dex, attacker, defender, moveId, field }: CalcInput)
       attackStat, atkKey,
       // 四災與厚脂肪掛在守方身上，但降的是攻方的能力值
       [...atkSide.effects, ...foeStatMods(defSide.effects, atkKey, move.type)],
-      attacker, field, atkSpecies
+      attacker, efField, atkSpecies
     );
   }
 
@@ -553,8 +584,19 @@ export function calculate({ dex, attacker, defender, moveId, field }: CalcInput)
     defenseStat, defKey,
     // 災禍之劍／之玉掛在攻方身上，降的是守方的防禦
     [...defSide.effects, ...foeStatMods(atkSide.effects, defKey, move.type)],
-    defender, field, defSpecies
+    defender, efField, defSpecies
   );
+
+  // 沙暴給岩石的特防、雪給冰的防禦。看的是太晶之後的屬性。
+  const wDef = mech.weatherDefenseBoosts?.[efField.weather];
+  if (wDef && wDef.stat === defKey && defTypes.includes(wDef.speciesType)) {
+    defenseStat = Math.floor(defenseStat * wDef.value);
+    notes.push(
+      `${efField.weather === 'sand' ? '沙暴' : '雪'}讓守方的` +
+      `${defKey === 'def' ? '防禦' : '特防'} ×${wDef.value}（${dex.data.typeNames[wDef.speciesType]}屬性）。`
+    );
+  }
+
   attackStat = Math.max(1, attackStat);
   defenseStat = Math.max(1, defenseStat);
 
@@ -608,6 +650,30 @@ export function calculate({ dex, attacker, defender, moveId, field }: CalcInput)
   // 第九世代把技術高手、強行、硬爪、鐵拳這些都算在「基礎威力」那一段，
   // 而且是一串倍率乘完才取整一次，所以這裡用 4096 的倍率鏈。
   const bpMods: number[] = [];
+
+  // 招式本身對場地／天氣的反應
+  for (const e of move.effects) {
+    if (e.type === 'powerMultiplierInTerrain') {
+      if (e.terrain !== field.terrain) continue;
+      // 廣域戰力、精神劍看「攻方」接不接地；電力上升還要求目標也接地
+      if (mech.terrainGroundedOnly && !atkGrounded) {
+        notes.push('攻方沒有接地，場地的威力加成不計入。');
+        continue;
+      }
+      if (e.requiresTargetGrounded && mech.terrainGroundedOnly && !defGrounded) {
+        notes.push('守方沒有接地，場地的威力加成不計入。');
+        continue;
+      }
+      bpMods.push(toMod(e.value as number));
+      notes.push(`${TERRAIN_LABEL[field.terrain] ?? field.terrain}讓這一招的威力 ×${e.value}。`);
+    }
+    if (e.type === 'powerMultiplierInWeather') {
+      if (!Array.isArray(e.weathers) || !(e.weathers as string[]).includes(efField.weather)) continue;
+      bpMods.push(toMod(e.value as number));
+      notes.push(`這個天氣讓這一招的威力 ×${e.value}。`);
+    }
+  }
+
   for (const e of atkSide.effects) {
     switch (e.type) {
       case 'lowPowerMultiplier': {
@@ -650,7 +716,15 @@ export function calculate({ dex, attacker, defender, moveId, field }: CalcInput)
   // 包成函式，因為三旋擊這種每下威力不同的招要用不同威力重算。
   const isSpread = move.target === 'allAdjacentFoes' || move.target === 'allAdjacent';
   const spreadApplies = field.format === 'double' && isSpread && field.targetCount > 1;
-  const weatherMod = mech.weatherMultipliers[field.weather]?.[move.type];
+  // 水蒸氣：大晴天本來會把水招砍半，它反而加成，所以整個蓋掉天氣倍率。
+  const wOverride = findEffect(move.effects, 'overridesWeatherMultiplier');
+  const weatherOverridden = !!wOverride && wOverride.weather === efField.weather;
+  const weatherMod = weatherOverridden
+    ? (wOverride.value as number)
+    : mech.weatherMultipliers[efField.weather]?.[move.type];
+  if (weatherOverridden) {
+    notes.push(`此招在${efField.weather === 'sun' ? '大晴天' : '這個天氣'}不減反增，傷害 ×${weatherMod}。`);
+  }
 
   const baseDamageFor = (p: number): number => {
     let d = Math.floor(
@@ -687,8 +761,8 @@ export function calculate({ dex, attacker, defender, moveId, field }: CalcInput)
   }
 
   const finalMultiplier = computeFinalMultiplier({
-    atkEffects: atkSide.effects, defEffects: defSide.effects, move, field, mech,
-    effectiveness, attacker, defender, notes, crit,
+    atkEffects: atkSide.effects, defEffects: defSide.effects, move, field: efField, mech,
+    effectiveness, attacker, defender, notes, crit, atkGrounded, defGrounded, dex,
   });
 
   /** 把基礎傷害走完後半段（隨機數 → 本系 → 相剋 → 燒傷 → 最終倍率）。 */
@@ -763,10 +837,16 @@ interface FinalInput {
   defender: SideBuild;
   notes: string[];
   crit: boolean;
+  atkGrounded: boolean;
+  defGrounded: boolean;
+  dex: Dex;
 }
 
 function computeFinalMultiplier(input: FinalInput): number {
-  const { atkEffects, defEffects, move, field, mech, effectiveness, attacker, defender, notes, crit } = input;
+  const {
+    atkEffects, defEffects, move, field, mech, effectiveness,
+    attacker, defender, notes, crit, atkGrounded, defGrounded, dex,
+  } = input;
   let mult = 1;
 
   // 牆
@@ -780,9 +860,35 @@ function computeFinalMultiplier(input: FinalInput): number {
     notes.push(move.category === 'physical' ? '反射壁生效。' : '光牆生效。');
   }
 
-  // 場地
+  // 場地。只對「接地」的寶可夢生效，而且電氣／青草／精神看攻方、薄霧看守方。
   const terrainMod = mech.terrainMultipliers[field.terrain]?.[move.type];
-  if (terrainMod) mult *= terrainMod;
+  if (terrainMod) {
+    const whose = mech.terrainSide?.[field.terrain] ?? 'attacker';
+    const grounded = whose === 'attacker' ? atkGrounded : defGrounded;
+    const terrainName = TERRAIN_LABEL[field.terrain] ?? field.terrain;
+    if (!mech.terrainGroundedOnly || grounded) {
+      mult *= terrainMod;
+      notes.push(`${terrainName}讓這一招的傷害 ×${terrainMod}。`);
+    } else {
+      notes.push(
+        `${whose === 'attacker' ? '攻方' : '守方'}沒有接地（飛行屬性或漂浮），` +
+        `${terrainName}的效果不計入。`
+      );
+    }
+  }
+
+  // 青草場地讓地震、重踏、震級對「接地的」目標只剩一半
+  for (const e of move.effects) {
+    if (e.type !== 'weakenedByTerrain') continue;
+    if (e.terrain !== field.terrain) continue;
+    if (mech.terrainGroundedOnly && !defGrounded) {
+      notes.push('守方沒有接地，場地的減傷不計入。');
+      continue;
+    }
+    mult *= e.value as number;
+    notes.push(`${TERRAIN_LABEL[field.terrain] ?? field.terrain}讓這一招的傷害 ×${e.value}。`);
+  }
+  void dex;
 
   for (const e of atkEffects) {
     switch (e.type) {
@@ -833,10 +939,36 @@ function computeFinalMultiplier(input: FinalInput): number {
   return mult;
 }
 
-/** 每回合殘傷/回復，供 KO 機率使用。 */
-function computeResidual(
-  atkEffects: Effect[], defEffects: Effect[], defenderHp: number, field: FieldState
-): { attacker: number; defender: number } {
+interface ResidualInput {
+  atkEffects: Effect[];
+  defEffects: Effect[];
+  defenderHp: number;
+  field: FieldState;
+  mech: Mechanics;
+  atkTypes: TypeKey[];
+  defTypes: TypeKey[];
+  atkGrounded: boolean;
+  defGrounded: boolean;
+}
+
+/**
+ * 每回合殘傷／回復，供 KO 機率使用。
+ *
+ * 守方是「HP 點數」（正值扣血、負值回血），攻方是「最大 HP 的比例」——
+ * 因為攻方的最大 HP 不在這次計算裡。
+ */
+function computeResidual(input: ResidualInput): { attacker: number; defender: number } {
+  const { atkEffects, defEffects, defenderHp, field, mech, atkTypes, defTypes } = input;
+
+  /** 這一邊吃不吃天氣殘傷：屬性免疫（岩石／地面／鋼對沙暴）或特性免疫。 */
+  const weatherFraction = (types: TypeKey[], effects: Effect[]): number => {
+    const w = mech.weatherResidual?.[field.weather];
+    if (!w) return 0;
+    if (w.immuneTypes.some((t) => types.includes(t))) return 0;
+    if (hasEffect(effects, 'weatherResidualImmune')) return 0;
+    return w.fraction;
+  };
+
   let defender = 0;
   for (const e of defEffects) {
     if (e.type === 'endOfTurnHeal') defender -= Math.floor(defenderHp * (e.fraction as number));
@@ -845,6 +977,13 @@ function computeResidual(
       defender += Math.floor(defenderHp * (e.fraction as number));
     }
   }
+  defender += Math.floor(defenderHp * weatherFraction(defTypes, defEffects));
+  // 青草場地每回合回復接地的寶可夢
+  const grassy = mech.terrainResidual?.[field.terrain];
+  if (grassy && (!mech.terrainGroundedOnly || input.defGrounded)) {
+    defender -= Math.floor(defenderHp * grassy.heal);
+  }
+
   let attacker = 0;
   for (const e of atkEffects) {
     if (e.type === 'endOfTurnDamage') {
@@ -852,6 +991,9 @@ function computeResidual(
       attacker += e.fraction as number;
     }
   }
+  attacker += weatherFraction(atkTypes, atkEffects);
+  if (grassy && (!mech.terrainGroundedOnly || input.atkGrounded)) attacker -= grassy.heal;
+
   return { attacker, defender };
 }
 

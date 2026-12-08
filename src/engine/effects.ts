@@ -86,6 +86,15 @@ export const IMPLEMENTED_EFFECTS = new Set<string>([
   // 場地設定（UI 會據此自動帶入天氣/場地）
   'setsWeather',             // { weather }
   'setsTerrain',             // { terrain }
+
+  // 天氣與場地
+  'ungrounded',              // 漂浮、氣球：不接地，場地對它無效
+  'ignoresWeather',          // 雲之障壁、氣象：場上天氣當成沒有
+  'weatherResidualImmune',   // 沙隱、砂之力、雪隱…：不吃天氣殘傷
+  'weakenedByTerrain',       // { terrain, value }        地震在青草場地只有一半
+  'powerMultiplierInTerrain',// { terrain, value, requiresTargetGrounded? } 廣域戰力、電力上升、精神劍
+  'powerMultiplierInWeather',// { weathers, value }       日光束在雨／沙／雪只剩一半
+  'overridesWeatherMultiplier'// { weather, value }       水蒸氣：大晴天不減反增
 ]);
 
 /**

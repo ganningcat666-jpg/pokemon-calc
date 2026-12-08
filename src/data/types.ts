@@ -36,6 +36,10 @@ export interface Species extends Named {
   types: TypeKey[];
   base: Record<StatKey, number>;
   abilities: string[];
+  /** 全國圖鑑編號。同一個編號可能有多筆（地區形態、超級進化）。 */
+  dex?: number;
+  /** 超級進化型態。 */
+  mega?: boolean;
   /** 體重（公斤）。打草結、重磅衝撞這類依體重算威力的招需要。 */
   weight?: number;
   /** 未登場於本作（過去世代、超級進化…）。仍可計算，只是不合法。 */
@@ -93,7 +97,12 @@ export interface Mechanics {
   spreadMultiplier: number;
   burnPhysicalMultiplier: number;
   weatherMultipliers: Record<string, Partial<Record<TypeKey, number>>>;
+  weatherDefenseBoosts: Record<string, { speciesType: TypeKey; stat: StatKey; value: number }>;
+  weatherResidual: Record<string, { fraction: number; immuneTypes: TypeKey[] }>;
   terrainMultipliers: Record<string, Partial<Record<TypeKey, number>>>;
+  terrainGroundedOnly: boolean;
+  terrainSide: Record<string, 'attacker' | 'defender'>;
+  terrainResidual: Record<string, { heal: number }>;
   screens: { reflect: number; lightScreen: number; doublesValue: number };
   weatherTurns: number;
   terrainTurns: number;

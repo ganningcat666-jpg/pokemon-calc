@@ -1,20 +1,20 @@
 {
   "schemaVersion": 2,
-  "dataVersion": "2026.12.08-10",
-  "generatedAt": "2026-12-08T06:36:58.310Z",
-  "defaultRegulation": "champions-reg-m-b",
+  "dataVersion": "2026.12.08-11",
+  "generatedAt": "2026-12-08T11:31:03.034Z",
+  "defaultRegulation": "champions-reg-m-d",
   "shared": "shared.json",
   "aliases": "aliases.json",
   "zhuyin": "zhuyin.json",
   "changelog": [],
   "regulations": [
     {
-      "id": "champions-reg-m-b",
+      "id": "champions-reg-m-d",
       "platform": "champions",
-      "name": "Champions 賽制 M-B",
-      "startsAt": "2026-06-17",
-      "endsAt": "2026-09-02",
-      "file": "reg/champions-reg-m-b.json"
+      "name": "Champions 賽制 M-D",
+      "startsAt": "2026-12-02",
+      "endsAt": "2027-03-03",
+      "file": "reg/champions-reg-m-d.json"
     },
     {
       "id": "sv-reg-i",

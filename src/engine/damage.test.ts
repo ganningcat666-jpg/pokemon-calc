@@ -830,3 +830,350 @@ describe('道具：打不落與持有者限制', () => {
     expect(r.notes.join()).toContain('只對特定寶可夢有效');
   });
 });
+
+
+// ===========================================================================
+// 天氣與場地
+//
+// 天氣倍率算在「基礎傷害」那一段（擴散之後、急所之前），
+// 場地倍率算在最終倍率，所以兩者的取整位置不同 —— 下面的算式都寫出來了。
+// ===========================================================================
+
+describe('天氣：防禦加成', () => {
+  // 班基拉斯 特防 120 →沙暴中 floor(120×1.5) = 180
+  // 鋼炮臂蝦 特攻 140、惡之波動 80、惡打岩石/惡 = 0.5 倍
+  it('沙暴讓岩石屬性的特防 ×1.5', () => {
+    const plain = calc(mon('clawitzer'), mon('tyranitar'), 'darkpulse');
+    expect(plain.defenseStat).toBe(120);
+    expect(plain.max).toBe(21); // 22×80×140=246400 → /120=2053 → /50=41 → +2=43 → ×0.5
+
+    const sand = calc(mon('clawitzer'), mon('tyranitar'), 'darkpulse', { weather: 'sand' });
+    expect(sand.defenseStat).toBe(180);
+    expect(sand.max).toBe(14); // /180=1368 → /50=27 → +2=29 → ×0.5
+    expect(sand.min).toBe(12); // floor(29×0.85)=24 → ×0.5
+  });
+
+  // 暴雪王 防禦 95 → 雪中 floor(95×1.5) = 142
+  it('雪讓冰屬性的防禦 ×1.5', () => {
+    const plain = calc(mon('snorlax'), mon('abomasnow'), 'closecombat');
+    expect(plain.defenseStat).toBe(95);
+    expect(plain.max).toBe(148); // 343200/95=3612 → /50=72 → +2=74 → ×2
+
+    const snow = calc(mon('snorlax'), mon('abomasnow'), 'closecombat', { weather: 'snow' });
+    expect(snow.defenseStat).toBe(142);
+    expect(snow.max).toBe(100); // 343200/142=2416 → /50=48 → +2=50 → ×2
+    expect(snow.min).toBe(84); // floor(50×0.85)=42 → ×2
+  });
+
+  it('沙暴只加特防、雪只加防禦', () => {
+    // 沙暴不會動到物理防禦
+    expect(calc(mon('snorlax'), mon('tyranitar'), 'closecombat', { weather: 'sand' }).defenseStat)
+      .toBe(calc(mon('snorlax'), mon('tyranitar'), 'closecombat').defenseStat);
+    // 雪不會動到特防
+    expect(calc(mon('clawitzer'), mon('abomasnow'), 'darkpulse', { weather: 'snow' }).defenseStat)
+      .toBe(calc(mon('clawitzer'), mon('abomasnow'), 'darkpulse').defenseStat);
+  });
+
+  it('太晶之後的屬性也算數', () => {
+    // 卡比獸太晶成岩石，在沙暴裡一樣吃得到特防加成：130 → floor(130×1.5) = 195
+    const r = calc(
+      mon('clawitzer'),
+      mon('snorlax', { teraActive: true, teraType: 'rock' }),
+      'darkpulse',
+      { weather: 'sand' }
+    );
+    expect(r.defenseStat).toBe(195);
+  });
+});
+
+describe('天氣：殘傷', () => {
+  it('沙暴每回合扣 1/16，岩石／地面／鋼免疫', () => {
+    // 卡比獸 HP 235 → floor(235/16) = 14
+    expect(calc(mon('clawitzer'), mon('snorlax'), 'darkpulse', { weather: 'sand' }).defenderResidual)
+      .toBe(14);
+    // 班基拉斯是岩石
+    expect(calc(mon('clawitzer'), mon('tyranitar'), 'darkpulse', { weather: 'sand' }).defenderResidual)
+      .toBe(0);
+    // 烈咬陸鯊是地面
+    expect(calc(mon('clawitzer'), mon('garchomp'), 'darkpulse', { weather: 'sand' }).defenderResidual)
+      .toBe(0);
+  });
+
+  it('第九世代的雪不造成殘傷', () => {
+    expect(calc(mon('clawitzer'), mon('snorlax'), 'darkpulse', { weather: 'snow' }).defenderResidual)
+      .toBe(0);
+  });
+
+  it('特性可以免疫沙暴的殘傷', () => {
+    const r = calc(
+      mon('clawitzer'), mon('snorlax', { abilityId: 'magicguard' }), 'darkpulse', { weather: 'sand' }
+    );
+    expect(r.defenderResidual).toBe(0);
+  });
+
+  it('青草場地每回合回復 1/16（負值代表回血）', () => {
+    expect(calc(mon('clawitzer'), mon('snorlax'), 'darkpulse', { terrain: 'grassy' }).defenderResidual)
+      .toBe(-14);
+    // 沒有接地就不會回
+    expect(calc(mon('clawitzer'), mon('pelipper'), 'darkpulse', { terrain: 'grassy' }).defenderResidual)
+      .toBe(0);
+  });
+});
+
+describe('天氣：無關天氣／氣閘', () => {
+  // 鐵掌力霸王 攻擊 140、火焰拳 75、卡比獸 防禦 85
+  // 基礎 56，大晴天再 ×1.5 → pokeRound(84) = 84
+  it('大晴天讓火招 ×1.5', () => {
+    expect(calc(mon('hariyama'), mon('snorlax'), 'firepunch').max).toBe(56);
+    const sun = calc(mon('hariyama'), mon('snorlax'), 'firepunch', { weather: 'sun' });
+    expect(sun.max).toBe(84);
+    expect(sun.min).toBe(71); // floor(84×0.85) = 71
+  });
+
+  it('守方的無關天氣讓天氣整個失效', () => {
+    const r = calc(
+      mon('hariyama'), mon('snorlax', { abilityId: 'cloudnine' }), 'firepunch', { weather: 'sun' }
+    );
+    expect(r.max).toBe(56);
+    expect(r.notes.join()).toContain('天氣效果消失');
+  });
+
+  it('攻方的氣閘一樣有效，而且連沙暴的防禦加成也一起沒了', () => {
+    const r = calc(
+      mon('clawitzer', { abilityId: 'airlock' }), mon('tyranitar'), 'darkpulse', { weather: 'sand' }
+    );
+    expect(r.defenseStat).toBe(120);
+    expect(r.defenderResidual).toBe(0);
+  });
+});
+
+describe('場地：接地判斷', () => {
+  // 鋼炮臂蝦 特攻 140、十萬伏特 90、卡比獸 特防 130
+  // 22×90×140 = 277200 → /130 = 2132 → /50 = 42 → +2 = 44
+  it('電氣場地讓接地攻方的電招 ×1.3', () => {
+    expect(calc(mon('clawitzer'), mon('snorlax'), 'thunderbolt').max).toBe(44);
+    const t = calc(mon('clawitzer'), mon('snorlax'), 'thunderbolt', { terrain: 'electric' });
+    expect(t.max).toBe(57); // pokeRound(44×1.3)
+    expect(t.min).toBe(48); // floor(44×0.85)=37 → pokeRound(48.1)=48
+  });
+
+  // 大嘴鷗 特攻 115：22×90×115 = 227700 → /130 = 1751 → /50 = 35 → +2 = 37
+  it('飛行屬性的攻方沒有接地，吃不到場地加成', () => {
+    const plain = calc(mon('pelipper'), mon('snorlax'), 'thunderbolt');
+    expect(plain.max).toBe(37);
+    const t = calc(mon('pelipper'), mon('snorlax'), 'thunderbolt', { terrain: 'electric' });
+    expect(t.max).toBe(37);
+    expect(t.notes.join()).toContain('沒有接地');
+  });
+
+  it('飄浮特性也算沒有接地', () => {
+    const t = calc(
+      mon('clawitzer', { abilityId: 'levitate' }), mon('snorlax'), 'thunderbolt',
+      { terrain: 'electric' }
+    );
+    expect(t.max).toBe(44);
+  });
+
+  it('太晶成飛行會變成沒有接地', () => {
+    const t = calc(
+      mon('clawitzer', { teraActive: true, teraType: 'flying' }), mon('snorlax'), 'thunderbolt',
+      { terrain: 'electric' }
+    );
+    expect(t.notes.join()).toContain('沒有接地');
+  });
+
+  // 凱羅斯 攻擊 145、龍之爪 80、烈咬陸鯊／快龍 防禦都是 115，龍打龍都是 2 倍
+  // 22×80×145 = 255200 → /115 = 2219 → /50 = 44 → +2 = 46 → ×2 = 92
+  it('薄霧場地看「守方」接不接地', () => {
+    expect(calc(mon('pinsir'), mon('garchomp'), 'dragonclaw').max).toBe(92);
+    expect(calc(mon('pinsir'), mon('dragonite'), 'dragonclaw').max).toBe(92);
+
+    // 烈咬陸鯊是地面，接地 → 龍招減半
+    const grounded = calc(mon('pinsir'), mon('garchomp'), 'dragonclaw', { terrain: 'misty' });
+    expect(grounded.max).toBe(46); // pokeRound(92×0.5)
+    expect(grounded.min).toBe(39); // floor(46×0.85)=39 → ×2=78 → pokeRound(39)
+
+    // 快龍是飛行，不接地 → 不減
+    const flying = calc(mon('pinsir'), mon('dragonite'), 'dragonclaw', { terrain: 'misty' });
+    expect(flying.max).toBe(92);
+  });
+
+  it('氣球也讓守方變成沒有接地', () => {
+    const r = calc(
+      mon('pinsir'), mon('garchomp', { itemId: 'airballoon' }), 'dragonclaw', { terrain: 'misty' }
+    );
+    expect(r.max).toBe(92);
+  });
+});
+
+describe('場地：招式反應', () => {
+  // 凱羅斯 攻擊 145、地震 100、卡比獸 防禦 85
+  // 22×100×145 = 319000 → /85 = 3752 → /50 = 75 → +2 = 77
+  it('青草場地讓地震對接地目標減半', () => {
+    expect(calc(mon('pinsir'), mon('snorlax'), 'earthquake').max).toBe(77);
+    const g = calc(mon('pinsir'), mon('snorlax'), 'earthquake', { terrain: 'grassy' });
+    expect(g.max).toBe(38); // pokeRound(77×0.5) = 38
+    expect(g.min).toBe(32); // floor(77×0.85)=65 → pokeRound(32.5)=32
+  });
+
+  it('青草場地不會順便加成地震（它只加草招）', () => {
+    const g = calc(mon('pinsir'), mon('snorlax'), 'earthquake', { terrain: 'grassy' });
+    expect(g.notes.join()).not.toContain('威力 ×1.3');
+  });
+
+  // 艾路雷朵 特攻 85、廣域戰力 80、卡比獸 特防 130、超能力本系 1.5
+  // 無場地：22×80×85 = 149600 → /130 = 1150 → /50 = 23 → +2 = 25 → ×1.5 = 37
+  // 精神場地：威力 pokeRound(80×6144/4096) = 120，最終再 ×1.3
+  //           22×120×85 = 224400 → /130 = 1726 → /50 = 34 → +2 = 36
+  //           ×1.5 = 54 → ×1.3 = pokeRound(70.2) = 70
+  it('廣域戰力在精神場地威力 ×1.5（場地本身的 ×1.3 另外算）', () => {
+    expect(calc(mon('gallade'), mon('snorlax'), 'expandingforce').max).toBe(37);
+    const t = calc(mon('gallade'), mon('snorlax'), 'expandingforce', { terrain: 'psychic' });
+    expect(t.max).toBe(70);
+    expect(t.min).toBe(58); // floor(36×0.85)=30 → ×1.5=45 → pokeRound(58.5)=58
+  });
+
+  // 電力上升：目標也要接地才有 ×2
+  // 卡比獸接地：威力 140 → 22×140×140 = 431200 → /130 = 3316 → /50 = 66 → +2 = 68 → ×1.3
+  it('電力上升要目標也接地才加倍', () => {
+    const grounded = calc(mon('clawitzer'), mon('snorlax'), 'risingvoltage', { terrain: 'electric' });
+    expect(grounded.max).toBe(88); // pokeRound(68×1.3)
+    expect(grounded.min).toBe(74); // floor(68×0.85)=57 → pokeRound(74.1)=74
+
+    // 大嘴鷗是飛行：沒有 ×2，但攻方自己接地，場地的 ×1.3 照樣有
+    // 22×70×140 = 215600 → /90 = 2395 → /50 = 47 → +2 = 49 → 電打水/飛行 = 4 倍
+    const flying = calc(mon('clawitzer'), mon('pelipper'), 'risingvoltage', { terrain: 'electric' });
+    expect(flying.max).toBe(255); // 49×4 = 196 → pokeRound(196×1.3) = 255
+    expect(flying.notes.join()).toContain('守方沒有接地');
+  });
+});
+
+describe('天氣：招式反應', () => {
+  // 坐騎山羊 特攻 117、日光束 120、卡比獸 特防 130、草本系 1.5
+  // 22×120×117 = 308880 → /130 = 2376 → /50 = 47 → +2 = 49 → ×1.5 = pokeRound(73.5) = 73
+  it('日光束在雨、沙、雪裡威力減半', () => {
+    expect(calc(mon('gogoat'), mon('snorlax'), 'solarbeam').max).toBe(73);
+    // 威力 pokeRound(120×2048/4096) = 60
+    // 22×60×117 = 154440 → /130 = 1188 → /50 = 23 → +2 = 25 → ×1.5 = 37
+    for (const weather of ['rain', 'sand', 'snow'] as const) {
+      expect(calc(mon('gogoat'), mon('snorlax'), 'solarbeam', { weather }).max).toBe(37);
+    }
+  });
+
+  it('日光束在大晴天不減（那是它的主場）', () => {
+    expect(calc(mon('gogoat'), mon('snorlax'), 'solarbeam', { weather: 'sun' }).max).toBe(73);
+  });
+
+  // 鋼炮臂蝦 特攻 140、卡比獸 特防 130、水本系 1.5
+  // 衝浪 90：22×90×140 = 277200 → /130 = 2132 → /50 = 42 → +2 = 44
+  //          大晴天 ×0.5 → pokeRound(22) = 22 → ×1.5 = 33
+  it('一般水招在大晴天減半', () => {
+    expect(calc(mon('clawitzer'), mon('snorlax'), 'surf').max).toBe(66); // 44 → ×1.5 = 66
+    expect(calc(mon('clawitzer'), mon('snorlax'), 'surf', { weather: 'sun' }).max).toBe(33);
+  });
+
+  // 水蒸氣 80：22×80×140 = 246400 → /130 = 1895 → /50 = 37 → +2 = 39
+  //            大晴天不減反增 ×1.5 → pokeRound(58.5) = 58 → ×1.5 = 87
+  it('水蒸氣在大晴天不減反增', () => {
+    expect(calc(mon('clawitzer'), mon('snorlax'), 'hydrosteam').max).toBe(58); // 39 → ×1.5
+    const sun = calc(mon('clawitzer'), mon('snorlax'), 'hydrosteam', { weather: 'sun' });
+    expect(sun.max).toBe(87);
+    expect(sun.min).toBe(73); // floor(58×0.85)=49 → pokeRound(73.5)=73
+    expect(sun.notes.join()).toContain('不減反增');
+  });
+});
+
+// ===========================================================================
+// Champions 賽制 M-D
+// ===========================================================================
+
+describe('Champions 賽制 M-D', () => {
+  const champData: RegulationData = JSON.parse(
+    readFileSync(
+      join(__dirname, '..', '..', 'public', 'data', 'reg', 'champions-reg-m-d.json'), 'utf8'
+    )
+  );
+  const champ = buildDex(champData);
+
+  it('賽制本身的資訊對得上官方頁面', () => {
+    expect(champData.name).toContain('M-D');
+    expect(champData.startsAt).toBe('2026-12-02');
+    expect(champData.endsAt).toBe('2027-03-03');
+    // 超級進化是 Champions 的招牌，太晶還沒實裝
+    expect(champData.gimmicks.mega).toBe(true);
+    expect(champData.gimmicks.tera).toBe(false);
+    expect(champData.mechanics.tera.enabled).toBe(false);
+  });
+
+  it('可用寶可夢是 roster 的 286 筆加上它們的超級進化', () => {
+    expect(champData.pokemon).toHaveLength(373);
+    expect(champData.pokemon.filter((p) => p.mega)).toHaveLength(87);
+  });
+
+  it('M-D 新增的四個超級進化都在', () => {
+    for (const id of ['latiasmega', 'latiosmega', 'heatranmega', 'tatsugiricurlymega']) {
+      expect(champ.species.get(id), id).toBeDefined();
+    }
+  });
+
+  it('M-D 新增的寶可夢都在', () => {
+    for (const id of [
+      'grumpig', 'flygon', 'zangoose', 'seviper', 'kecleon', 'regirock', 'regice', 'registeel',
+      'latias', 'latios', 'porygonz', 'heatran', 'regigigas', 'cryogonal', 'cobalion',
+      'terrakion', 'virizion', 'regieleki', 'regidrago', 'grafaiai', 'flamigo', 'dondozo',
+      'tatsugiri',
+    ]) {
+      expect(champ.species.get(id), id).toBeDefined();
+    }
+  });
+
+  it('不在 roster 上的不會混進來', () => {
+    // 超夢、代歐奇希斯系的超級進化：基礎種族不在 roster，連帶排除
+    for (const id of ['mewtwomegax', 'rayquazamega', 'dianciemega']) {
+      expect(champ.species.get(id), id).toBeUndefined();
+    }
+    // 本傳的悖謬寶可夢沒有進 Champions
+    for (const id of ['fluttermane', 'ironhands', 'roaringmoon']) {
+      expect(champ.species.get(id), id).toBeUndefined();
+    }
+  });
+
+  it('有實際差異的型態分開留著', () => {
+    for (const id of [
+      'taurospaldeacombatbreed', 'taurospaldeablazebreed', 'taurospaldeaaquabreed',
+      'rotomheat', 'rotomwash', 'lycanrocmidnight', 'lycanrocdusk',
+      'indeedeefemale', 'gourgeistsuper', 'toxtricitylowkey',
+    ]) {
+      expect(champ.species.get(id), id).toBeDefined();
+    }
+  });
+
+  it('不給學習表 —— 本傳的招式池不能拿來宣稱 Champions 的合法性', () => {
+    expect(champData.learnsets).toBeUndefined();
+  });
+
+  it('svLegal 是本傳的概念，不會出現在 Champions 快照裡', () => {
+    expect(champData.pokemon.some((p) => 'svLegal' in p)).toBe(false);
+  });
+
+  it('太晶關掉時，太晶設定不會影響本系倍率', () => {
+    // 烈咬陸鯊用龍之爪打卡比獸。就算把太晶打開，Champions 也該當成沒這回事。
+    const plain = calculate({
+      dex: champ, attacker: mon('garchomp'), defender: mon('snorlax'),
+      moveId: 'dragonclaw', field: FIELD,
+    });
+    const tera = calculate({
+      dex: champ,
+      attacker: mon('garchomp', { teraActive: true, teraType: 'dragon' }),
+      defender: mon('snorlax'), moveId: 'dragonclaw', field: FIELD,
+    });
+    expect(tera.max).toBe(plain.max);
+  });
+
+  it('天氣與場地的機制資料兩個平台都有', () => {
+    expect(champData.mechanics.weatherDefenseBoosts.sand.speciesType).toBe('rock');
+    expect(champData.mechanics.weatherDefenseBoosts.snow.speciesType).toBe('ice');
+    expect(champData.mechanics.terrainGroundedOnly).toBe(true);
+    expect(champData.mechanics.terrainSide.misty).toBe('defender');
+  });
+});

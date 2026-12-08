@@ -122,6 +122,14 @@ export const itemExtras = {
     platforms: ['sv', 'champions'],
   },
 
+  // ── 天氣與場地 ────────────────────────────────────────────────
+  // 氣球：地面招打不到，而且不接地，所以場地對它也沒用。
+  airballoon: {
+    effects: [{ type: 'typeImmunity', moveType: 'ground' }, { type: 'ungrounded' }],
+    aliases: ['氣球'],
+    platforms: ['sv', 'champions'],
+  },
+
   // ── 連續技連動 ────────────────────────────────────────────────
   loadeddice: {
     effects: [{ type: 'multiHitMinimum', value: 4 }],
