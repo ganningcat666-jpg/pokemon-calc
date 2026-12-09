@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
-  "dataVersion": "2026.12.08-11",
-  "generatedAt": "2026-12-08T11:31:03.034Z",
+  "dataVersion": "2026.12.09-1",
+  "generatedAt": "2026-12-09T04:28:52.860Z",
   "defaultRegulation": "champions-reg-m-d",
   "shared": "shared.json",
   "aliases": "aliases.json",
